@@ -93,3 +93,7 @@ button:disabled { opacity: .55; cursor: default; }
 button:focus-visible { outline: 3px solid var(--yellow); outline-offset: 3px; }
 
 .log { min-height: 1.4em; margin: 0; color: #a9adb3; font-size: .9rem; text-align: center; }
+
+.logtools { display: flex; flex-direction: column; gap: 10px; }
+.logtools[hidden] { display: none; }
+.testlog { max-height: 40vh; overflow: auto; margin: 0; padding: 12px; background: #111417; border: 1px solid #33383e; border-radius: 12px; font: .78rem/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; color: #cfd6d2; }

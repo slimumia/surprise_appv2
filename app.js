@@ -26,7 +26,7 @@ const ui = (id, text, state = '') => { const el = $(id); el.textContent = text; 
 let db = { pois: [], facts: [], regionFacts: [] };
 let isBroadcasting = false, lastEnd = 0, startedAt = 0;
 let bestVoice = null, voice = null, watchId = null, wakeLock = null, audioCtx = null, started = false;
-let districts = [], here = null, hereAt = null; 
+let districts = [], here = null, hereAt = null, lastFixAt = 0, lastBeat = 0; 
 window.speechUtterances = [];
 
 const ttsAudio = new Audio();
@@ -39,6 +39,18 @@ const store = {
 };
 const played = type => new Set(store.get(KEY[type], []));
 const markPlayed = (type, name) => { const s = played(type); s.add(name); store.set(KEY[type], [...s]); };
+
+/* ---------- 實車測試紀錄（存在手機，可複製）---------- */
+const TLOG_KEY = 'test_log';
+function tlog(e) {
+  const list = store.get(TLOG_KEY, []);
+  list.push(`${new Date().toLocaleTimeString('zh-TW', { hour12: false })} ${e}`);
+  store.set(TLOG_KEY, list.slice(-300));
+}
+document.addEventListener('visibilitychange', () => {
+  tlog('畫面 ' + document.visibilityState);
+  if (started && document.visibilityState === 'visible') lockScreen();   // 切回來時重新申請螢幕常亮
+});
 
 /* ---------- 載入圖資與題庫 ---------- */
 async function loadDistricts() {
@@ -106,7 +118,12 @@ async function unlockMedia() {
 }
 
 async function lockScreen() {
-  try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+  try {
+    if (!('wakeLock' in navigator)) return tlog('螢幕常亮：此瀏覽器不支援');
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => tlog('螢幕常亮被釋放'));
+    tlog('螢幕常亮：已取得');
+  } catch (e) { tlog('螢幕常亮失敗：' + e.name); }
 }
 
 /* ---------- 播放引擎 (MP3 優先) ---------- */
@@ -129,17 +146,30 @@ function speak(text) {
 
 function playMp3OrSpeak(itemName, part, fallbackText) {
   return new Promise(resolve => {
+    const tag = `${itemName}_${part}`;
     const mp3Url = `${AUDIO_DIR}/${encodeURIComponent(String(itemName).trim())}_${part}.mp3`;
-    let fell = false;
+    let finished = false, fell = false, tries = 0, watchdog = null;
+    const clear = () => { clearTimeout(watchdog); ttsAudio.onloadedmetadata = ttsAudio.onloadeddata = ttsAudio.onended = ttsAudio.onerror = ttsAudio.onpause = null; };
+    const finish = () => { if (finished) return; finished = true; clear(); resolve(); };
     const fallback = async () => {
-      if (fell) return; fell = true;
-      ttsAudio.onended = ttsAudio.onerror = ttsAudio.onloadeddata = null;
+      if (fell || finished) return; fell = true; clear();
+      tlog(`MP3 失敗，改內建語音：${tag}`);
       ui('broadcastStatus', `🗣️ 內建語音：${itemName}`, 'warn');
-      try { await speak(fallbackText); } catch {} finally { resolve(); }
+      try { await speak(fallbackText); } catch {} finally { finished = true; resolve(); }
     };
-    ttsAudio.onloadeddata = () => { ui('broadcastStatus', `🔊 MP3 播報：${itemName}`, 'warn'); };
-    ttsAudio.onended = () => { ttsAudio.onloadeddata = null; ttsAudio.onended = null; ttsAudio.onerror = null; resolve(); };
+    watchdog = setTimeout(fallback, 30000);   // 30 秒內沒載入就改用內建語音
+    ttsAudio.onloadedmetadata = () => {       // 播放長度 + 20 秒還沒結束就放棄，避免卡死播報鎖
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => { tlog(`播放逾時，略過：${tag}`); finish(); }, (ttsAudio.duration || 120) * 1000 + 20000);
+    };
+    ttsAudio.onloadeddata = () => ui('broadcastStatus', `🔊 MP3 播報：${itemName}`, 'warn');
+    ttsAudio.onended = finish;
     ttsAudio.onerror = fallback;
+    ttsAudio.onpause = () => {                // 被導航語音、來電等系統事件中斷時，嘗試接續
+      if (ttsAudio.ended || finished || fell) return;
+      tlog(`播放被中斷：${tag}`);
+      if (tries++ < 5) setTimeout(() => { if (!finished) ttsAudio.play().then(() => tlog('已接續播放')).catch(() => tlog('接續播放失敗')); }, 1500);
+    };
     ttsAudio.src = mp3Url;
     ttsAudio.play().catch(fallback);
   });
@@ -151,6 +181,7 @@ async function broadcast(item, type) {
   if (isBroadcasting) return;
   isBroadcasting = true;
   markPlayed(type, item.name);
+  tlog(`開始播報 ${type}：${item.name}`);
   ui('broadcastStatus', `準備播報：${item.name}`, 'warn');
   
   try {
@@ -177,7 +208,7 @@ async function broadcast(item, type) {
     await playMp3OrSpeak(item.name, 'a', item.answer || '');
   } catch (e) { log('播報中斷'); } 
   finally {
-    $('countdown').pause(); isBroadcasting = false; lastEnd = Date.now();
+    $('countdown').pause(); isBroadcasting = false; lastEnd = Date.now(); tlog('播報結束');
     ui('broadcastStatus', '待命');
   }
 }
@@ -213,12 +244,15 @@ function startGPS() {
   if (!navigator.geolocation) return ui('gpsStatus', '此裝置不支援定位', 'err');
   if (watchId !== null) return;
   ui('gpsStatus', '定位中…', 'warn');
-  watchId = navigator.geolocation.watchPosition(onPosition, e => ui('gpsStatus', '定位失敗', 'err'), { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
+  watchId = navigator.geolocation.watchPosition(onPosition, e => { ui('gpsStatus', '定位失敗', 'err'); tlog('GPS 錯誤 code=' + e.code); }, { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
 }
 
 function onPosition(pos) {
   const { latitude: lat, longitude: lng, accuracy } = pos.coords;
   const now = Date.now();
+  if (lastFixAt && now - lastFixAt > 15000) tlog(`GPS 空窗 ${Math.round((now - lastFixAt) / 1000)} 秒`);
+  lastFixAt = now;
+  if (now - lastBeat > 60000) { lastBeat = now; tlog(`GPS 正常 ±${Math.round(accuracy)}m ${Number.isFinite(pos.coords.speed) ? Math.round(pos.coords.speed * 3.6) + 'km/h' : ''} ${here ? here.county + here.town : ''}`); }
 
   // 判斷目前行政區 (移動超過 300 公尺才重算)
   if (districts.length && (!hereAt || haversine(hereAt.lat, hereAt.lng, lat, lng) > 0.3)) {
@@ -252,6 +286,7 @@ function onPosition(pos) {
 /* ---------- 按鈕 ---------- */
 $('btnStart').addEventListener('click', async () => {
   if (started) return; started = true; startedAt = Date.now();
+  tlog(`啟動 ${(navigator.userAgent.match(/OS [\d_]+/) || [''])[0]} 主畫面模式=${navigator.standalone === true}`);
   $('btnStart').disabled = true; $('btnStart').textContent = '系統運行中';
   await Promise.all([unlockMedia(), lockScreen()]);
   if (!db.pois.length) await loadDB();
@@ -279,9 +314,19 @@ $('btnTest').addEventListener('click', async () => {
 $('btnReset').addEventListener('click', () => {
   if (!confirm('確定要清空播報進度？')) return;
   ttsAudio.pause(); if ('speechSynthesis' in window) speechSynthesis.cancel();
+  const keepLog = localStorage.getItem(TLOG_KEY);
   localStorage.clear(); store.set(KEY.cache, db); lastEnd = 0;
+  if (keepLog) localStorage.setItem(TLOG_KEY, keepLog);
   log('進度已重置');
 });
 
 loadDB();
 loadDistricts();
+$('btnLog').addEventListener('click', () => {
+  const box = $('logTools'); box.hidden = !box.hidden;
+  if (!box.hidden) $('testLog').textContent = store.get(TLOG_KEY, []).slice(-80).join('\n') || '（尚無紀錄）';
+});
+$('btnCopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(store.get(TLOG_KEY, []).join('\n')); log('已複製全部紀錄'); } catch { log('複製失敗，請改用截圖'); }
+});
+$('btnClearLog').addEventListener('click', () => { store.set(TLOG_KEY, []); $('testLog').textContent = '（已清除）'; });

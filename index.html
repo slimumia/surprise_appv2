@@ -30,9 +30,15 @@
       <button id="btnStart" class="primary">啟動系統</button>
       <button id="btnTest">測試語音播報</button>
       <button id="btnReset" class="reset">重置播報進度</button>
+      <button id="btnLog" class="reset">測試紀錄</button>
     </div>
 
     <p id="log" class="log"></p>
+    <div id="logTools" class="logtools" hidden>
+      <button id="btnCopy" class="reset">複製全部紀錄</button>
+      <button id="btnClearLog" class="reset">清除紀錄</button>
+      <pre id="testLog" class="testlog"></pre>
+    </div>
   </main>
 
   <audio id="chime" src="chime.mp3" preload="auto" hidden></audio>
