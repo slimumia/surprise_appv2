@@ -126,6 +126,20 @@ async function lockScreen() {
   } catch (e) { tlog('螢幕常亮失敗：' + e.name); }
 }
 
+/* ---------- MP3 整檔預載（播放時不依賴行車中的網路）---------- */
+const clipUrl = (name, part) => `${AUDIO_DIR}/${encodeURIComponent(String(name).trim())}_${part}.mp3`;
+const clips = new Map();   // 網址 -> Promise<blob 網址>
+function getClip(name, part) {
+  const u = clipUrl(name, part);
+  if (!clips.has(u)) {
+    const p = fetch(u).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }).then(b => URL.createObjectURL(b));
+    p.catch(() => clips.delete(u));
+    clips.set(u, p);
+  }
+  return clips.get(u);
+}
+function freeClips() { clips.forEach(p => p.then(u => URL.revokeObjectURL(u)).catch(() => {})); clips.clear(); }
+
 /* ---------- 播放引擎 (MP3 優先) ---------- */
 function playAudio(el, loop = false) { el.loop = loop; el.currentTime = 0; return el.play().catch(()=>{}); }
 
@@ -147,9 +161,8 @@ function speak(text) {
 function playMp3OrSpeak(itemName, part, fallbackText) {
   return new Promise(resolve => {
     const tag = `${itemName}_${part}`;
-    const mp3Url = `${AUDIO_DIR}/${encodeURIComponent(String(itemName).trim())}_${part}.mp3`;
     let finished = false, fell = false, tries = 0, watchdog = null;
-    const clear = () => { clearTimeout(watchdog); ttsAudio.onloadedmetadata = ttsAudio.onloadeddata = ttsAudio.onended = ttsAudio.onerror = ttsAudio.onpause = null; };
+    const clear = () => { clearTimeout(watchdog); ttsAudio.onloadedmetadata = ttsAudio.onloadeddata = ttsAudio.onended = ttsAudio.onerror = ttsAudio.onpause = ttsAudio.onwaiting = ttsAudio.onstalled = ttsAudio.ontimeupdate = null; };
     const finish = () => { if (finished) return; finished = true; clear(); resolve(); };
     const fallback = async () => {
       if (fell || finished) return; fell = true; clear();
@@ -170,8 +183,11 @@ function playMp3OrSpeak(itemName, part, fallbackText) {
       tlog(`播放被中斷：${tag}`);
       if (tries++ < 5) setTimeout(() => { if (!finished) ttsAudio.play().then(() => tlog('已接續播放')).catch(() => tlog('接續播放失敗')); }, 1500);
     };
-    ttsAudio.src = mp3Url;
-    ttsAudio.play().catch(fallback);
+    ttsAudio.onwaiting = () => tlog(`播放緩衝中：${tag}`);
+    ttsAudio.onstalled = () => tlog(`播放停滯：${tag}`);
+    let tick = 0;
+    ttsAudio.ontimeupdate = () => { const n = Date.now(); if (tick && n - tick > 1500) tlog(`播放卡頓 ${((n - tick) / 1000).toFixed(1)} 秒：${tag} @${ttsAudio.currentTime.toFixed(1)}s`); tick = n; };
+    getClip(itemName, part).then(u => { if (finished || fell) return; ttsAudio.src = u; return ttsAudio.play(); }).catch(fallback);
   });
 }
 
@@ -182,6 +198,7 @@ async function broadcast(item, type) {
   isBroadcasting = true;
   markPlayed(type, item.name);
   tlog(`開始播報 ${type}：${item.name}`);
+  getClip(item.name, 'q').catch(() => {}); getClip(item.name, 'a').catch(() => {});
   ui('broadcastStatus', `準備播報：${item.name}`, 'warn');
   
   try {
@@ -208,7 +225,7 @@ async function broadcast(item, type) {
     await playMp3OrSpeak(item.name, 'a', item.answer || '');
   } catch (e) { log('播報中斷'); } 
   finally {
-    $('countdown').pause(); isBroadcasting = false; lastEnd = Date.now(); tlog('播報結束');
+    $('countdown').pause(); isBroadcasting = false; lastEnd = Date.now(); tlog('播報結束'); freeClips();
     ui('broadcastStatus', '待命');
   }
 }
@@ -330,3 +347,24 @@ $('btnCopy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(store.get(TLOG_KEY, []).join('\n')); log('已複製全部紀錄'); } catch { log('複製失敗，請改用截圖'); }
 });
 $('btnClearLog').addEventListener('click', () => { store.set(TLOG_KEY, []); $('testLog').textContent = '（已清除）'; });
+
+// 音訊診斷：依序用 A 串流 / B 整檔載入 / C 內建語音 各播約 12 秒，請聽哪一段斷續
+$('btnDiag').addEventListener('click', async () => {
+  if (isBroadcasting) return;
+  await unlockMedia();
+  const t = db.pois[0] || db.facts[0];
+  if (!t) return log('尚無題庫');
+  isBroadcasting = true;
+  const run = async (label, setup) => {
+    log(`診斷 ${label}`); tlog(`診斷 ${label} 開始`);
+    try { await setup(); } catch (e) { tlog(`診斷 ${label} 失敗：${e.name}`); }
+    await sleep(12000);
+    ttsAudio.pause(); if ('speechSynthesis' in window) speechSynthesis.cancel();
+    tlog(`診斷 ${label} 結束`); await sleep(1500);
+  };
+  try {
+    await run('A 串流', () => { ttsAudio.src = clipUrl(t.name, 'q'); return ttsAudio.play(); });
+    await run('B 整檔載入記憶體', async () => { ttsAudio.src = await getClip(t.name, 'q'); await ttsAudio.play(); });
+    await run('C 內建語音', () => { speak((t.question || '').slice(0, 70)); });
+  } finally { isBroadcasting = false; freeClips(); log('診斷結束：請回報 A、B、C 哪一段斷斷續續'); }
+});
