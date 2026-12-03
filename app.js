@@ -143,17 +143,19 @@ function freeClips() { clips.forEach(p => p.then(u => URL.revokeObjectURL(u)).ca
 /* ---------- 播放引擎 (MP3 優先) ---------- */
 function playAudio(el, loop = false) { el.loop = loop; el.currentTime = 0; return el.play().catch(()=>{}); }
 
-function speak(text) {
+async function speak(text) {
+  if (!('speechSynthesis' in window)) return;
+  if (speechSynthesis.speaking || speechSynthesis.pending) { speechSynthesis.cancel(); await sleep(300); }   // iOS：cancel 後要稍等再 speak，否則可能無聲
   return new Promise(resolve => {
-    if (!('speechSynthesis' in window)) return resolve();
-    speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     if (bestVoice) u.voice = bestVoice;
     u.lang = 'zh-TW'; u.rate = 0.92; u.pitch = 1.05;
     window.speechUtterances.push(u);
     const done = () => { clearTimeout(guard); window.speechUtterances = window.speechUtterances.filter(x => x !== u); resolve(); };
     const guard = setTimeout(done, text.length * 500 + 8000);
-    u.onend = done; u.onerror = done;
+    u.onstart = () => tlog('內建語音：開始發聲');
+    u.onend = done;
+    u.onerror = e => { tlog('內建語音錯誤：' + (e.error || '未知')); done(); };
     speechSynthesis.speak(u);
   });
 }
@@ -348,23 +350,55 @@ $('btnCopy').addEventListener('click', async () => {
 });
 $('btnClearLog').addEventListener('click', () => { store.set(TLOG_KEY, []); $('testLog').textContent = '（已清除）'; });
 
-// 音訊診斷：依序用 A 串流 / B 整檔載入 / C 內建語音 各播約 12 秒，請聽哪一段斷續
+// 音訊診斷：同一段 10 秒音訊用不同格式與播放方式輸出，找出哪一種在車機上斷續
+let diagBusy = false;
+function makeWav(rate, channels, sec = 10) {   // 產生 440Hz 純音 WAV（16 bit）
+  const n = rate * sec, bytes = n * channels * 2, buf = new ArrayBuffer(44 + bytes), v = new DataView(buf);
+  const w = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + bytes, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+  v.setUint16(22, channels, true); v.setUint32(24, rate, true); v.setUint32(28, rate * channels * 2, true);
+  v.setUint16(32, channels * 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, bytes, true);
+  for (let i = 0; i < n; i++) { const x = Math.round(Math.sin(2 * Math.PI * 440 * i / rate) * 9000); for (let c = 0; c < channels; c++) v.setInt16(44 + (i * channels + c) * 2, x, true); }
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+function mp3Info(ab) {   // 讀 MP3 第一個影格標頭，回報取樣率與聲道
+  const b = new Uint8Array(ab); let i = 0;
+  if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) i = 10 + ((b[6] & 127) << 21 | (b[7] & 127) << 14 | (b[8] & 127) << 7 | (b[9] & 127));
+  for (; i < b.length - 4; i++) {
+    if (b[i] !== 0xFF || (b[i + 1] & 0xE0) !== 0xE0) continue;
+    const ver = (b[i + 1] >> 3) & 3, layer = (b[i + 1] >> 1) & 3, sr = (b[i + 2] >> 2) & 3, ch = (b[i + 3] >> 6) & 3;
+    if (ver === 1 || layer !== 1 || sr === 3) continue;
+    return `${({ 3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000] })[ver][sr]}Hz ${ch === 3 ? '單聲道' : '立體聲'}`;
+  }
+  return '無法判讀';
+}
 $('btnDiag').addEventListener('click', async () => {
-  if (isBroadcasting) return;
-  await unlockMedia();
-  const t = db.pois[0] || db.facts[0];
-  if (!t) return log('尚無題庫');
-  isBroadcasting = true;
-  const run = async (label, setup) => {
-    log(`診斷 ${label}`); tlog(`診斷 ${label} 開始`);
-    try { await setup(); } catch (e) { tlog(`診斷 ${label} 失敗：${e.name}`); }
-    await sleep(12000);
-    ttsAudio.pause(); if ('speechSynthesis' in window) speechSynthesis.cancel();
-    tlog(`診斷 ${label} 結束`); await sleep(1500);
-  };
+  if (diagBusy || isBroadcasting) return;
+  diagBusy = isBroadcasting = true;   // 同步上鎖：避免連點或重複觸發造成兩段診斷同時搶播放器
   try {
-    await run('A 串流', () => { ttsAudio.src = clipUrl(t.name, 'q'); return ttsAudio.play(); });
-    await run('B 整檔載入記憶體', async () => { ttsAudio.src = await getClip(t.name, 'q'); await ttsAudio.play(); });
+    await unlockMedia();
+    const t = db.pois[0] || db.facts[0];
+    if (!t) return log('尚無題庫');
+    const ab = await (await fetch(clipUrl(t.name, 'q'))).arrayBuffer();
+    tlog(`診斷：MP3 ${mp3Info(ab)}、${Math.round(ab.byteLength / 1024)}KB；AudioContext ${audioCtx ? audioCtx.sampleRate : '無'}Hz`);
+    if ('speechSynthesis' in window) { const vs = speechSynthesis.getVoices(); tlog(`內建語音 ${vs.length} 個，zh-TW ${vs.filter(v => /zh[-_]TW/i.test(v.lang)).length} 個`); }
+    const run = async (label, setup) => {
+      log(`診斷 ${label}`); tlog(`診斷 ${label} 開始`);
+      try { await setup(); } catch (e) { tlog(`診斷 ${label} 失敗：${e.name}`); }
+      await sleep(10000);
+      ttsAudio.pause(); if ('speechSynthesis' in window) speechSynthesis.cancel();
+      tlog(`診斷 ${label} 結束`); await sleep(1500);
+    };
+    const playUrl = async u => { ttsAudio.src = u; await ttsAudio.play(); };
+    await run('B 原MP3', () => playUrl(URL.createObjectURL(new Blob([ab], { type: 'audio/mpeg' }))));
+    await run('G 44.1kHz立體聲WAV', () => playUrl(makeWav(44100, 2)));
+    await run('H 24kHz單聲道WAV', () => playUrl(makeWav(24000, 1)));
+    await run('D 原MP3經WebAudio', async () => {
+      const s = audioCtx.createBufferSource();
+      s.buffer = await audioCtx.decodeAudioData(ab.slice(0)); s.connect(audioCtx.destination); s.start();
+      setTimeout(() => { try { s.stop(); } catch {} }, 10000);
+    });
     await run('C 內建語音', () => { speak((t.question || '').slice(0, 70)); });
-  } finally { isBroadcasting = false; freeClips(); log('診斷結束：請回報 A、B、C 哪一段斷斷續續'); }
+  } catch (e) { tlog('診斷錯誤：' + e.name); }
+  finally { diagBusy = isBroadcasting = false; freeClips(); log('診斷結束：請回報 B、G、H、D、C 哪幾段斷續、哪幾段沒聲音'); }
 });
