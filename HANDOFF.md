@@ -1,0 +1,142 @@
+# 交接文件：驚喜製造機（Surprise Machine）
+
+> 產生於 2026-12-10，**已更新為題庫 v8＋districts_1.geojson 的最新狀態**；來源為與 Claude 的長期對話。本文件刻意把「已確認」「推測」「未驗證」分開，請不要把後兩者當事實。
+
+## 0. 移轉清單（使用者要做的事）
+> 使用 Antigravity **網頁版**（Remote Agents）且專案已在 GitHub repo：請看 `ANTIGRAVITY_WEB.md`；本交接包是「疊加包」：全部放在根目錄、沒有資料夾，只新增檔案、不覆蓋 repo 既有檔案。本節其餘為桌面版／本機資料夾的做法。
+- [ ] （本機資料夾做法）解壓縮本資料夾，`git init` 並做第一次 commit；**若專案已在 GitHub repo，改依 `ANTIGRAVITY_WEB.md` 把疊加包上傳到 repo 根目錄**
+- [ ] 安裝 Antigravity，開啟本資料夾；確認 Agent 讀到 `AGENTS.md` 與 `RULES_*.md`
+- [ ] **比對線上版本**：本包的 `app.js` 是對話中最後的工作版（sw `CACHE` = v8，含測試紀錄與診斷）。若你網站上的版本不同，以線上為準，用 diff 合併；`Code.gs` 同理（你這次沒有重新上傳，本包沿用先前上傳的版本）
+- [ ] 確認 `app.js` 第 4 行的 `API_URL`（你的 GAS 網址）仍有效；它是公開端點，不是金鑰
+- [ ] 金鑰**不在**任何檔案中：`AZURE_KEY`、`AZURE_REGION` 只存在 GAS 指令碼屬性
+- [ ] 準備環境：Node（`node --check`）、Python＋`pip install pandas openpyxl`
+- [ ] 跑 `python check_data.py 驚喜製造機題庫.xlsx districts.geojson audio`，結果應與 §9 基準相同（4 類問題）
+- [ ] **先決定三件事（見 §4）**：①基隆市要不要納入 ②RegionFacts 的「狀態」欄要不要啟用待審機制 ③解答字數超出建議值的 86 則要不要接受
+- [ ] 第一則對話：「請讀 AGENTS.md 與 HANDOFF.md，不要改任何檔案，回報你理解的現況與前三個風險。」
+- [ ] 確認優先順序（§8）後，再交代第一個任務
+
+## 1. 產品與架構
+- 目的：開車時依 GPS 自動播報「故事＋猜謎（15 秒思考）＋解答」；離開固定路線時由行政區冷知識與保底內容接手
+- 前端：純 HTML/CSS/Vanilla JS PWA（無建置）；後端：GAS 讀 Google Sheets 回傳 JSON；語音：預錄 MP3 放在網站 `audio/`
+- 資料流：Sheets →（GAS `doGet`）→ `{pois, facts, regionFacts}` → `app.js`（`offline_cache` 備援）；邊界檔 `districts.geojson` 在前端做 point-in-polygon
+
+## 2. 檔案與版本
+| 檔案 | 說明 |
+|---|---|
+| `app.js` | 最新工作版（420 行）。基底是使用者自己改過的版本（MP3 放 `audio/`、行政區保底、動態倒數），其上疊加：缺檔／重複退回內建語音的修正、測試紀錄、播放看門狗與中斷接續、MP3 整檔預載、音訊診斷 v3 |
+| `index.html` `style.css` | 含「測試紀錄」「音訊診斷」按鈕；`voiceSelect` 是無用殘留 |
+| `sw.js` | v8；網路優先；Range／audio 不經 SW |
+| （repo 既有）`Code.gs` | 使用者線上版本；本疊加包不含此檔。含 Azure 預錄管線（`generateAudio` 等），目前前端**未使用** |
+| `audio-test.html` | 獨立音訊最小測試頁（見 §6） |
+| `check_data.py` | 資料檢查（同類問題只印一行摘要；會抓完全重複列、答案是開頭、狀態欄）；`RegionFacts_template.tsv` 是新分頁範本 |
+| `驚喜製造機題庫.xlsx` | 使用者提供的 **v8** 快照（questionsData 13／TripFacts 25／RegionFacts 257） |
+| `districts.geojson` | 使用者提供的 `districts_1.geojson`：66 區、825 KB、屬性 `COUNTYNAME`／`TOWNNAME`；**無基隆市** |
+
+## 3. 目前行為規格（以 app.js 為準）
+- 主線只用「專屬半徑」觸發。v8 的 `questionsData` 已有「觸發半徑」欄：10 則 0.5 km，新店 3 則 0.1／0.15／0.2 km（空白才用預設 1.0 km）；**沒有**車速提前量與方向過濾（早期版本有，使用者版本移除了）。注意：完整播報約 2～3 分鐘（估算），半徑越小，播完時越早已開過地標，是否恢復「提前量」是待決策項（§8）
+- 優先級與冷卻、倒數秒數見 `RULES_frontend-pwa.md`
+- 行政區：移動超過 300 m 才重新判斷；先鄉鎮、再縣市；全域保底距上次播報超過 10 分鐘才播
+- 已播紀錄存 localStorage：`played_pois`／`played_facts`／`played_region`
+
+## 4. 內容與範圍現況（依 v8 題庫與 districts_1.geojson）
+- **邊界檔**：66 個鄉鎮市區／4 縣市（臺北市 12、新北市 29、桃園市 13、宜蘭縣 12）；**基隆市既不在邊界檔、也沒有任何內容**，原定 5 縣市目前只有 4 個，是否放棄基隆待使用者確認。以五個車站座標抽測 point-in-polygon，除基隆外都落在正確行政區（只抽測 5 點，未全面檢查簡化造成的縫隙）
+- **questionsData 13 則**：臺北市 10（上一版已有）＋新北市新店區 3（新店渡船頭、瑠公圳引水原點、萬新鐵路大坪林站遺址）
+- **TripFacts 25 則**：全部在臺北市（其他縣市沒有點位冷知識，只靠區域冷知識）
+- **RegionFacts 257 列**：台北市 36（12 區×3）、新北市 92（28 區×3＋縣市層 8）、桃園市 47（13 區×3＋縣市層 8）、宜蘭縣 67（12 區×3＋縣市層 16＋重複 15）、全域保底 15
+- **「狀態」欄 257 列全是空白＝全部會被發布**，目前沒有待審機制在運作；「資料來源」「查證備註」欄 257 列都有填（我沒有逐則核對內容，備註多為「單一來源」）
+- **待處理清單**
+  1. 宜蘭縣冬山鄉、五結鄉、三星鄉、大同鄉、南澳鄉共 15 筆各出現兩次：Excel 第 90～119 列是兩段各 15 列、內容完全相同的資料，刪除其中一段（name 重複會讓已播紀錄與 MP3 檔名互相覆蓋）
+  2. 新北市新店區的 RegionFacts 為 0 則（該區目前只有 3 則主線 POI）；補 3 則或接受由新北市縣市層接手
+  3. 基隆市：納入（需邊界檔＋7 區×3＋縣市層）或明確放棄
+  4. 解答字數：新北／桃園／宜蘭與部分縣市層為 161～179 字（約 35～40 秒，以 4.5 字/秒估算），超出建議的 80～130 字，共 86 則；臺北市的較短。要不要接受由使用者決定
+  5. 10 則解答不是以「答案是」開頭（例：宜蘭縣地形地貌：冷熱雙泉並存奇景）
+  6. MP3：repo 的 `audio/` 已由 GitHub Actions workflow 自動產生（見 §13）；是否已涵蓋全部 280 則不明，請在 repo 內執行 `check_data.py` 實際比對（需 560 個檔）
+- 邊界檔製作方式（**未驗證**）：mapshaper.org 匯入內政部 SHP，Console 輸入 `filter 'COUNTYNAME=="臺北市" || … '`、`simplify 8% keep-shapes`，匯出 GeoJSON
+- LLM 草稿提示詞與鄉鎮清單：`PROMPT_region_facts.md`
+
+## 5. 決策紀錄
+| 決策 | 理由 |
+|---|---|
+| 維持 PWA 先驗證，不先寫原生 | 成本 0；原生需 Apple 付費帳號 |
+| 預錄 MP3，不用即時 TTS | 音質（`zh-TW-YunJheNeural`）、離線、不受手機語音限制 |
+| 主線＋行政區＋保底分層 | 解決「偏離路線就沒內容」 |
+| GAS＋Sheets 維持現狀 | 規模小；千級用戶或萬級景點再考慮 Cloudflare Workers＋D1＋R2 |
+| 內建語音只當備援 | iOS 要求使用者手勢才有聲音，行車時不可靠 |
+
+## 6. 未解問題 P0：CarPlay 音訊斷續
+**現象**：經藍牙／CarPlay 從 iPhone Safari 播放，聲音約每秒斷一次，聽不清內容；Spotify 同路徑正常；手機喇叭正常。
+**環境**：iOS 18.7、Safari 分頁（非主畫面）、手機用行動網路、無線連線（使用者稱「藍芽連接 CarPlay」，無線／有線尚未確認）。
+**測試史（真機）**
+1. 導航語音疊加：曾出現 1 次播放被中斷，2 秒後接續成功；其後無導航也斷續
+2. 手機喇叭 B／G／H／D 正常；車機 B、D 斷續，G、H「好像正常（不確定）」，C（內建語音）無聲
+3. v3 診斷（車機）：**C、B、T（連續純音）、P、N1、N2 全部斷續**；內建語音在點擊當下直接呼叫時有聲（兩次「內建語音：開始發聲」）
+4. MP3 實測格式：24000 Hz 單聲道、380 KB；AudioContext 48000 Hz；內建語音 68 個（zh-TW 僅 1 個）
+
+**已被推翻的假設（不要重做）**：網路串流卡頓（整檔在記憶體仍斷）、Service Worker 干擾（已排除 Range）、取樣率／聲道（Web Audio 重取樣仍斷）、MP3 解碼、語音停頓造成靜音閘控（連續純音也斷）、GPS 干擾（有無 GPS 皆斷）、導航語音中斷（多數斷續時無 pause 事件）。
+**瀏覽器端沒有偵測到卡頓**（完整播報只有開頭的正常緩衝事件），推測斷續發生在 iOS 把聲音送到車機之後（推測，未證實）。
+
+**下一步測試（已備好 `audio-test.html`，尚未實測）**：連上車機、音量固定，依序 ①純音(audio) ②純音＋AudioContext ③純音(Web Audio) ⑤內建語音 ④本機音檔；另用 Safari 開 m.youtube.com 聽 1 分鐘；選做 Chrome 再測 ①。
+| 結果 | 意義 | 下一步 |
+|---|---|---|
+| ① 正常、② 斷續 | AudioContext 是干擾源 | 從 App 移除 `AudioContext` |
+| ①②③ 正常但原 App 斷續 | 我們頁面的其他功能干擾 | 逐項排除（TTS 解鎖、Wake Lock、SW、診斷碼） |
+| ①②③ 與 YouTube(Safari) 都斷續 | Safari 在這支手機＋這台車的路徑有問題 | 原生 App（見 §7）或改用 Android 做專用導覽機測試 |
+| ①②③ 斷續、YouTube(Safari) 正常 | 兩者播放管線不同 | 設計 `<video>` 播放測試 |
+| Chrome 正常、Safari 斷續 | 換瀏覽器可避開 | 改用 Chrome 開啟 |
+
+## 7. 背景運作與原生 App 評估（暫不開發）
+- 網頁在背景（鎖屏、切到導航 App）收不到定位，這是平台限制；目前靠 Wake Lock 讓畫面保持前景
+- 零開發方案：A 舊手機專跑 PWA、主手機導航；B 車機 CarPlay 導航＋iPhone 螢幕留給 PWA（使用者已在測 B，並因此發現音訊問題）
+- 原生路線：使用者**沒有 Mac**，Swift 路線基本排除；可行的是 Expo（React Native）＋雲端建置，必須加入 Apple 開發者計畫（US$99/年）；Expo Go 不支援 iOS 背景執行，需開發版
+- 需「永遠允許」定位與 `UIBackgroundModes`（location、audio）；有開發者回報 iOS 27 背景定位 2～5 分鐘後停送（單一 Apple 論壇討論串，**未證實**）
+- 原型驗證 5 項：①開導航 30～60 分鐘背景定位不中斷 ②與導航語音共存 ③背景能開始播 MP3 ④耗電發熱 ⑤iOS 27 停送問題是否重現
+
+## 8. 建議優先順序
+1. **P0**：完成 §6 的測試並判讀（在結果前不要改 app.js）
+2. **P1 資料修正**（見 §4 待處理清單 1、2、5；並決定「狀態」欄機制）→ 讓 `check_data.py` 只剩有意識接受的項目
+3. **P1 補音檔**：建立 `audio/` 並產生 560 個 MP3，再跑一次 `check_data.py` 的 MP3 檢查
+4. P2：決定基隆市去留；為新店區補 RegionFacts；其他縣市要不要補點位冷知識與主線
+5. P2：決定是否恢復「車速提前量與方向過濾」（小半徑加長播報時效果最差）
+6. P3：依 §6 結果決定是否走原生；若繼續 PWA，清理 `voiceSelect`、移除診斷碼、決定 `Code.gs` 的 Azure 管線是否保留
+
+## 9. 基準與已知技術債
+`check_data.py` 在「本包（v8 資料、沒有 audio/ 資料夾）」的預期輸出；在 repo 內執行時 audio/ 存在，MP3 檢查會實際比對：
+```
+邊界檔：66 個鄉鎮市區／4 個縣市：宜蘭縣、新北市、桃園市、臺北市
+questionsData 13 則｜TripFacts 25 則｜RegionFacts 共 257 列，會發布 257 列，待審 0 列
+ℹ️  RegionFacts 的「狀態」全為空白＝全部會發布（目前沒有待審機制在運作）
+  宜蘭縣：12/12 個鄉鎮已有 3 則以上
+  新北市：28/29 個鄉鎮已有 3 則以上
+⚠️  新北市 不足 3 則的鄉鎮：新店區(0)
+  桃園市：13/13 個鄉鎮已有 3 則以上
+  臺北市：12/12 個鄉鎮已有 3 則以上
+⚠️  name 重複，請讓主題唯一或刪除重複列，其中 30 列內容完全相同（疑似重複貼上，刪除多的即可）（15 筆）：宜蘭縣冬山鄉地形地貌：冬山河截彎取直、宜蘭縣冬山鄉物產：雲霧孕育素馨茶、宜蘭縣冬山鄉歷史：舊名冬瓜山由來、宜蘭縣五結鄉民俗：二結王公過火、宜蘭縣五結鄉自然生態：五十二甲濕地賞鳥 …等共 15 筆
+⚠️  解答字數超出 60～160（建議 80～130；約 4.5 字/秒）（86 筆）：宜蘭縣民俗：尾音上揚的宜蘭腔(163字)、宜蘭縣歷史：打通雪山隧道的艱辛(165字)、宜蘭縣物產：狀似牛舌的傳統餅(165字)、宜蘭縣民俗：年年舉辦盛大童玩節(163字)、宜蘭縣歷史：日治時期隸屬台北州(167字) …等共 86 筆
+⚠️  解答未以「答案是」開頭（10 筆）：宜蘭縣地形地貌：冷熱雙泉並存奇景、宜蘭縣物產：雨水孕育金黃金棗、宜蘭縣羅東鎮地形地貌：全縣面積最小城鎮、宜蘭縣蘇澳鎮地形地貌：世界罕見碳酸冷泉、宜蘭縣礁溪鄉地形地貌：平原珍貴碳酸溫泉 …等共 10 筆
+MP3：找不到「audio」資料夾，略過檢查（不重複的內容共 280 則，需要 560 個）
+
+共 4 類問題需要處理
+```
+技術債：`voiceSelect` 殘留；`norm` 在 `loadDistricts` 內外重複定義；音訊診斷 v3 可能造成頁面卡住；內建語音備援在非點擊情境可能無聲；`Code.gs` Azure 管線未使用；`app.js` 內含使用者的 GAS 網址。
+
+## 10. 成本與授權（查證於 2026-12）
+- Azure 神經語音每百萬字元約 US$16，每月免費 50 萬字元；Cloudflare 免費方案可存 10 GB 且 R2 無流出費；Claude Haiku 5.5 每百萬 token 輸入 0.10／輸出 0.50 美元
+- 邊界檔：內政部資料採政府資料開放授權條款第 1 版，使用需標示來源；維基百科文字為 CC BY-SA，使用前需自行確認條款（**我未查證**）
+
+## 11. 未驗證清單
+mapshaper Console 指令；低電力模式對 Wake Lock 的影響；靜音開關是否影響內建語音；Apple 開發者計畫核准時程；無線 CarPlay 的實際傳輸方式；鄉鎮名稱清單（憑記憶）；Antigravity 的 workflow 檔案格式細節（我只確認檔案位置）。；v8 題庫內容的正確性（我沒有逐則核對）；GitHub workflow 的內容（觸發條件已確認為手動）、GitHub Pages 的部署方式、repo 內 app.js 的實際版本；`districts_1.geojson` 因簡化造成的縫隙或重疊（只抽測 5 點）。
+## 12. 變更紀錄
+- 2026-12-10 初版交接。
+- 2026-12-10 更新：換入題庫 **v8**（questionsData 10→13 且新增「觸發半徑」欄；RegionFacts 51→257，全部狀態空白）與 **districts_1.geojson**（12→66 區，新增新北、桃園、宜蘭；基隆缺）。`check_data.py` 改為分組摘要，新增「完全重複列」「答案是開頭」「狀態欄全空白」檢查，MP3 需求改以不重複 name 計。
+- 2026-12-10 新增 `ANTIGRAVITY_WEB.md`（網頁版 Remote Agents 的步驟與提示詞）與 `.gitignore`；AGENTS.md 加上雲端沙盒的執行環境備註。
+
+## 13. GitHub repo 現況（依使用者截圖與回答）
+- 公開 repo，專案檔案在**根目錄**，拿來當測試網站（推測為 GitHub Pages，**部署分支與方式未驗證**）；使用者以網頁「Add files via upload」更新檔案
+- 根目錄現有：`.github/workflows/`、`audio/`、`Code.gs`、`RegionFacts_template.tsv`、`app.js`、`chime.mp3`、`countdown.mp3`、`districts.geojson`、`icon-192.png`、`icon-512.png`、`index.html`、`manifest.json`、`style.css`、`sw.js`（截圖時 app.js、index.html、style.css、sw.js 為「last week」、districts.geojson 為「last month」）
+- **MP3 由 GitHub Actions 自動產生**：`.github/workflows/generate_all_mp3.yml`（2 個月前更新）；`audio/` 的提交訊息為「Auto-add: <name>」，最新一筆為「新北市烏來區物產：泰雅族傳統香料馬告」。**`on:` 只有 `workflow_dispatch`（使用者已確認，只有手動執行才會產生 MP3）**；workflow 的其餘內容、使用的金鑰與 TTS 來源**我沒讀過**
+- 風險：①Agent 不得手動觸發 workflow（會消耗外部 TTS 額度）；②push 到 main 可能直接更新公開測試網站；③公開 repo 內所有文件（含 HANDOFF.md、AGENTS.md）都是公開的
+- 因此：Agent 只推 `agent/*` 分支、不得推 main；推送前先閱讀 workflow 的 `on:`；不得修改或刪除 `audio/`
+- 疊加包只新增檔案，不覆蓋 repo 既有的 app.js／index.html／sw.js／Code.gs／districts.geojson；repo 內版本與本文件描述是否一致，要由 Agent 比對（提示詞①）
+- 題庫快照 xlsx 不放進公開 repo，在 Remote Project 另外「上傳檔案」提供
+- 2026-12-10 依使用者的 GitHub repo 截圖：新增 §13，移除 `.gitignore`（repo 本來就放 audio/），改成『疊加包』上傳方式，並更新 `ANTIGRAVITY_WEB.md`。
+- 2026-12-10 使用者確認 workflow 的 `on:` 只有 `workflow_dispatch`；為了能用網頁拖曳上傳，把 `.agents/`、`docs/` 攤平為根目錄檔案（`RULES_*.md`、`WORKFLOWS.md`、`PROMPT_region_facts.md`、`ANTIGRAVITY_WEB.md`）。

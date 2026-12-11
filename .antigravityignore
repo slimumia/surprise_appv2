@@ -1,0 +1,6 @@
+# 大型二進位檔不需要被索引
+*.mp3
+*.png
+audio/
+districts.geojson
+*.xlsx
