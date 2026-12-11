@@ -77,6 +77,8 @@ if os.path.isdir(audio):
     miss = [f for f in need if unicodedata.normalize('NFC', f) not in have]
     print(f'MP3：需要 {len(need)} 個，缺 {len(miss)} 個')
     warn_group('缺少的 MP3', miss)
+    known = {unicodedata.normalize('NFC', f) for f in need}
+    warn_group('audio/ 內沒有對應題庫項目的 MP3（舊檔或改名後遺留）', sorted(f for f in have if f.endswith('.mp3') and f not in known))
 else:
     print(f'MP3：找不到「{audio}」資料夾，略過檢查（不重複的內容共 {len(base)} 則，需要 {len(need)} 個）')
 

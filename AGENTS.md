@@ -37,8 +37,9 @@
 
 ## GitHub repo 現況（公開 repo，專案檔案在根目錄）
 - 這個 repo 同時是公開的測試網站（推測為 GitHub Pages，**部署方式未驗證**）；任何 push 到 main 都可能直接更新網站
-- `.github/workflows/generate_all_mp3.yml` 產生 `audio/` 的 MP3（提交訊息「Auto-add: …」）；**`on:` 只有 `workflow_dispatch`（使用者已確認）＝只有使用者手動按 Run workflow 才會執行**；其餘內容你尚未讀過
+- `.github/workflows/generate_all_mp3.yml` 以 `edge-tts`（zh-TW-YunJheNeural、語速 -5%）產生 `audio/` 的 MP3（缺檔才轉；提交訊息「Auto-add: …」，每題一個 commit）；`on:` 只有 `workflow_dispatch`（使用者已確認）＝只有使用者手動按 Run workflow 才會執行；不使用自訂 secrets。另有舊的單題原型 `generate_mp3.yml`（只有 workflow_dispatch；使用者將刪除，請勿使用）。注意：只有缺檔才會轉檔，所以修改題庫文字後舊 MP3 不會自動更新（未驗證）
 - **只能 push 到 `agent/*` 分支，不得 push 到 main**
+- **不得修改 `.github/workflows/` 底下任何檔案**（除非使用者明確要求）
 - **不得以任何方式觸發 workflow**（含 `gh workflow run`、API 的 workflow_dispatch）；重新產生 MP3 只能由使用者手動執行
 - 公開 repo：不得把金鑰、個資或內部筆記寫進任何檔案
 - 題庫 xlsx 不放在 repo；由使用者在 Remote Project 另外上傳（路徑 `/home/antigravity/upload/`）

@@ -17,7 +17,7 @@
 
 ## 1. 產品與架構
 - 目的：開車時依 GPS 自動播報「故事＋猜謎（15 秒思考）＋解答」；離開固定路線時由行政區冷知識與保底內容接手
-- 前端：純 HTML/CSS/Vanilla JS PWA（無建置）；後端：GAS 讀 Google Sheets 回傳 JSON；語音：預錄 MP3 放在網站 `audio/`
+- 前端：純 HTML/CSS/Vanilla JS PWA（無建置）；後端：GAS 讀 Google Sheets 回傳 JSON；語音：預錄 MP3 放在 repo 的 `audio/`（由 GitHub Actions 以 `edge-tts` 產生，見 §13）
 - 資料流：Sheets →（GAS `doGet`）→ `{pois, facts, regionFacts}` → `app.js`（`offline_cache` 備援）；邊界檔 `districts.geojson` 在前端做 point-in-polygon
 
 ## 2. 檔案與版本
@@ -26,7 +26,7 @@
 | `app.js` | 最新工作版（420 行）。基底是使用者自己改過的版本（MP3 放 `audio/`、行政區保底、動態倒數），其上疊加：缺檔／重複退回內建語音的修正、測試紀錄、播放看門狗與中斷接續、MP3 整檔預載、音訊診斷 v3 |
 | `index.html` `style.css` | 含「測試紀錄」「音訊診斷」按鈕；`voiceSelect` 是無用殘留 |
 | `sw.js` | v8；網路優先；Range／audio 不經 SW |
-| （repo 既有）`Code.gs` | 使用者線上版本；本疊加包不含此檔。含 Azure 預錄管線（`generateAudio` 等），目前前端**未使用** |
+| （repo 既有）`Code.gs` | 使用者線上版本；本疊加包不含此檔。含 Azure 預錄管線（`generateAudio` 等）；**Agent 已回報 MP3 實際走 GitHub Actions＋edge-tts，Azure 管線是舊方案，沒有被使用，可考慮移除** |
 | `audio-test.html` | 獨立音訊最小測試頁（見 §6） |
 | `check_data.py` | 資料檢查（同類問題只印一行摘要；會抓完全重複列、答案是開頭、狀態欄）；`RegionFacts_template.tsv` 是新分頁範本 |
 | `驚喜製造機題庫.xlsx` | 使用者提供的 **v8** 快照（questionsData 13／TripFacts 25／RegionFacts 257） |
@@ -61,6 +61,7 @@
 | 預錄 MP3，不用即時 TTS | 音質（`zh-TW-YunJheNeural`）、離線、不受手機語音限制 |
 | 主線＋行政區＋保底分層 | 解決「偏離路線就沒內容」 |
 | GAS＋Sheets 維持現狀 | 規模小；千級用戶或萬級景點再考慮 Cloudflare Workers＋D1＋R2 |
+| MP3 由 GitHub Actions＋`edge-tts` 產生（非 Azure 付費 API） | 免費、免金鑰；但 edge-tts 依賴未公開的 Microsoft 服務（我的判斷：可能失效或被限制，未驗證） |
 | 內建語音只當備援 | iOS 要求使用者手勢才有聲音，行車時不可靠 |
 
 ## 6. 未解問題 P0：CarPlay 音訊斷續
@@ -94,7 +95,7 @@
 ## 8. 建議優先順序
 1. **P0**：完成 §6 的測試並判讀（在結果前不要改 app.js）
 2. **P1 資料修正**（見 §4 待處理清單 1、2、5；並決定「狀態」欄機制）→ 讓 `check_data.py` 只剩有意識接受的項目
-3. **P1 補音檔**：建立 `audio/` 並產生 560 個 MP3，再跑一次 `check_data.py` 的 MP3 檢查
+3. **P1 補音檔**：建立 `audio/` 並產生 560 個 MP3，再跑一次 `check_data.py` 的 MP3 檢查（它也會列出沒有對應題庫項目的「孤兒」MP3）
 4. P2：決定基隆市去留；為新店區補 RegionFacts；其他縣市要不要補點位冷知識與主線
 5. P2：決定是否恢復「車速提前量與方向過濾」（小半徑加長播報時效果最差）
 6. P3：依 §6 結果決定是否走原生；若繼續 PWA，清理 `voiceSelect`、移除診斷碼、決定 `Code.gs` 的 Azure 管線是否保留
@@ -120,11 +121,11 @@ MP3：找不到「audio」資料夾，略過檢查（不重複的內容共 280 �
 技術債：`voiceSelect` 殘留；`norm` 在 `loadDistricts` 內外重複定義；音訊診斷 v3 可能造成頁面卡住；內建語音備援在非點擊情境可能無聲；`Code.gs` Azure 管線未使用；`app.js` 內含使用者的 GAS 網址。
 
 ## 10. 成本與授權（查證於 2026-12）
-- Azure 神經語音每百萬字元約 US$16，每月免費 50 萬字元；Cloudflare 免費方案可存 10 GB 且 R2 無流出費；Claude Haiku 5.5 每百萬 token 輸入 0.10／輸出 0.50 美元
+- （目前實際**未使用** Azure；MP3 由 edge-tts 免費產生，以下僅供若改用官方 API 時參考）Azure 神經語音每百萬字元約 US$16，每月免費 50 萬字元；Cloudflare 免費方案可存 10 GB 且 R2 無流出費；Claude Haiku 5.5 每百萬 token 輸入 0.10／輸出 0.50 美元
 - 邊界檔：內政部資料採政府資料開放授權條款第 1 版，使用需標示來源；維基百科文字為 CC BY-SA，使用前需自行確認條款（**我未查證**）
 
 ## 11. 未驗證清單
-mapshaper Console 指令；低電力模式對 Wake Lock 的影響；靜音開關是否影響內建語音；Apple 開發者計畫核准時程；無線 CarPlay 的實際傳輸方式；鄉鎮名稱清單（憑記憶）；Antigravity 的 workflow 檔案格式細節（我只確認檔案位置）。；v8 題庫內容的正確性（我沒有逐則核對）；GitHub workflow 的內容（觸發條件已確認為手動）、GitHub Pages 的部署方式、repo 內 app.js 的實際版本；`districts_1.geojson` 因簡化造成的縫隙或重疊（只抽測 5 點）。
+mapshaper Console 指令；低電力模式對 Wake Lock 的影響；靜音開關是否影響內建語音；Apple 開發者計畫核准時程；無線 CarPlay 的實際傳輸方式；鄉鎮名稱清單（憑記憶）；Antigravity 的 workflow 檔案格式細節（我只確認檔案位置）。；v8 題庫內容的正確性（我沒有逐則核對）；edge-tts 在 GitHub 上的長期可用性、GitHub workflow 的其餘內容、GitHub Pages 的部署方式、repo 內 app.js 的實際版本；`districts_1.geojson` 因簡化造成的縫隙或重疊（只抽測 5 點）。
 ## 12. 變更紀錄
 - 2026-12-10 初版交接。
 - 2026-12-10 更新：換入題庫 **v8**（questionsData 10→13 且新增「觸發半徑」欄；RegionFacts 51→257，全部狀態空白）與 **districts_1.geojson**（12→66 區，新增新北、桃園、宜蘭；基隆缺）。`check_data.py` 改為分組摘要，新增「完全重複列」「答案是開頭」「狀態欄全空白」檢查，MP3 需求改以不重複 name 計。
@@ -136,7 +137,14 @@ mapshaper Console 指令；低電力模式對 Wake Lock 的影響；靜音開關
 - **MP3 由 GitHub Actions 自動產生**：`.github/workflows/generate_all_mp3.yml`（2 個月前更新）；`audio/` 的提交訊息為「Auto-add: <name>」，最新一筆為「新北市烏來區物產：泰雅族傳統香料馬告」。**`on:` 只有 `workflow_dispatch`（使用者已確認，只有手動執行才會產生 MP3）**；workflow 的其餘內容、使用的金鑰與 TTS 來源**我沒讀過**
 - 風險：①Agent 不得手動觸發 workflow（會消耗外部 TTS 額度）；②push 到 main 可能直接更新公開測試網站；③公開 repo 內所有文件（含 HANDOFF.md、AGENTS.md）都是公開的
 - 因此：Agent 只推 `agent/*` 分支、不得推 main；推送前先閱讀 workflow 的 `on:`；不得修改或刪除 `audio/`
+- **Agent 回報（提示詞①，我未獨立核對）**：`generate_all_mp3.yml` 的 `on:` 只有 `workflow_dispatch`；從寫死在腳本內的 GAS `API_URL` 取得 `{pois, facts, regionFacts}`，逐題檢查 `audio/{name}_q.mp3`、`_a.mp3`，缺檔才用 **`edge-tts`**（`zh-TW-YunJheNeural`、語速 -5%）轉檔，並「邊轉邊上傳」：每完成一題就由 github-actions[bot] `git commit -m "Auto-add: <name>"` 並 push；不使用任何自訂 secrets（沒有 AZURE_KEY），只用預設 `GITHUB_TOKEN`（`permissions: contents: write`）
+- 另有舊的 workflow `generate_mp3.yml`：**使用者確認是早期單題原型**（`on:` 只有 `workflow_dispatch`，把第一題「台北監獄圍牆遺跡（金山南路段）」的文字寫死在腳本內，用 edge-tts 轉成 `_q`／`_a` MP3），使用者**將刪除**。若誤按 Run workflow，會用寫死的舊文字覆蓋 `audio/` 內同名 MP3
+- `generate_all_mp3.yml` 只檢查檔案是否存在（Agent 回報，未驗證）：**修改題庫文字後，舊 MP3 不會自動更新**，需先刪除對應的 `audio/{name}_q.mp3`、`_a.mp3`，再手動執行 workflow
+- 補齊約 560 個 MP3 時，「每題一個 commit」可能產生數百筆 commit（我的推算，未驗證）；每筆都 push 到觸發的分支，若在 main 上跑，每次都可能更新公開測試網站
+- Agent 比對結果：repo 內 `app.js`／`sw.js`／`index.html` 與本文件描述的 v8 工作版一致（`app.js` 行數 421 對 420，無實質差異）
 - 疊加包只新增檔案，不覆蓋 repo 既有的 app.js／index.html／sw.js／Code.gs／districts.geojson；repo 內版本與本文件描述是否一致，要由 Agent 比對（提示詞①）
 - 題庫快照 xlsx 不放進公開 repo，在 Remote Project 另外「上傳檔案」提供
 - 2026-12-10 依使用者的 GitHub repo 截圖：新增 §13，移除 `.gitignore`（repo 本來就放 audio/），改成『疊加包』上傳方式，並更新 `ANTIGRAVITY_WEB.md`。
 - 2026-12-10 使用者確認 workflow 的 `on:` 只有 `workflow_dispatch`；為了能用網頁拖曳上傳，把 `.agents/`、`docs/` 攤平為根目錄檔案（`RULES_*.md`、`WORKFLOWS.md`、`PROMPT_region_facts.md`、`ANTIGRAVITY_WEB.md`）。
+- 2026-12-10 依 Agent 的提示詞①回報更正：MP3 實際由 GitHub Actions＋`edge-tts` 產生（先前文件誤寫為 Azure）；新增第二個 workflow `generate_mp3.yml` 待確認。
+- 2026-12-10 使用者確認 `generate_mp3.yml` 是舊的單題原型（只有 workflow_dispatch），將刪除；`check_data.py` 新增「孤兒 MP3」檢查。

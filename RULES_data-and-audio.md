@@ -15,8 +15,8 @@
 ## MP3
 - 路徑 `audio/{name}_q.mp3`（題目；主線含「選項A，…」）與 `audio/{name}_a.mp3`（解答）
 - 主線題目朗讀文字 = 題目 + 「。選項A，…。選項B，…。選項C，…。」；選項前綴字母以 `^[A-Cabc][.、\s]+` 移除
-- `audio/` 已在 repo，由 `.github/workflows/generate_all_mp3.yml` 自動產生（內容與觸發條件未驗證）；不要手動修改或刪除
-- 現有 MP3 實測格式：24 kHz、單聲道、約 48 kbps（Azure `zh-TW-YunJheNeural`，語速 -5%）
+- `audio/` 已在 repo，由 `.github/workflows/generate_all_mp3.yml` 手動執行後產生（Agent 回報：缺檔才用 `edge-tts` 轉檔、每題一個 commit）；不要手動修改或刪除
+- 現有 MP3 實測格式：24 kHz、單聲道、約 48 kbps（`edge-tts` 的 `zh-TW-YunJheNeural`，語速 -5%）
 
 ## 邊界檔 districts.geojson
 - 需有 `COUNTYNAME`、`TOWNNAME` 屬性；縣市比對時「台」「臺」視為相同
