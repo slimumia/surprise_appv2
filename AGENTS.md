@@ -32,7 +32,7 @@
 ## 執行環境備註（Antigravity 網頁版 Remote Agents）
 - 雲端沙盒為 Linux，無法測試 iPhone／CarPlay／藍牙；音訊與 GPS 行為一律由使用者實測後貼回「測試紀錄」
 - 題庫的真正來源是使用者的 Google Sheets；repo 內的 xlsx 只是快照，資料類任務請產出「修正清單」，不要直接改 xlsx
-- `audio/` 已在 repo 中，由 GitHub Actions 自動產生；不要手動修改、刪除，也不要自行產生 MP3
+- `audio/` 已在 repo 中，由 GitHub Actions 自動產生；不要手動修改或刪除，**除非使用者在提示詞中明確授權（例如只刪 0 byte 檔與孤兒檔）**；也不要自行產生 MP3
 - 規則檔若沒有被自動載入，使用者會在提示詞中要求你明確閱讀 AGENTS.md 與 `RULES_*.md`
 
 ## GitHub repo 現況（公開 repo，專案檔案在根目錄）

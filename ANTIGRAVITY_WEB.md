@@ -12,7 +12,8 @@
 ## 已確認 vs 未驗證
 - 已確認（官方 codelab）：Remote Agents 跑在 Google 的雲端沙盒；資源可來自 GitHub、Google Drive、上傳檔案；上傳檔案在 `/home/antigravity/upload`；GitHub repo 會被 clone 到 `/home/antigravity/workspace`
 - 已確認（使用者）：workflow 只能手動觸發
-- **未驗證**：是否自動載入 `AGENTS.md`；Agent 能否 push；沙盒能否 `pip install`；GitHub Pages 的部署方式。提示詞因此一律「明確要求它自己讀檔、回報」
+- 已確認（使用者截圖）：Agent 可以 push `agent/*` 分支、`pip install`（mutagen）、執行 node／python、讀取上傳的 xlsx；Agent 自述能上網搜尋（來源仍需人工抽查）
+- **未驗證**：是否自動載入 `AGENTS.md`；GitHub Pages 的部署方式。提示詞因此一律「明確要求它自己讀檔、回報」
 
 ## 步驟
 1. ✅ 已確認 workflow 只有手動觸發，上傳到 main 是安全的。
@@ -60,3 +61,27 @@ python3 check_data.py /home/antigravity/upload/驚喜製造機題庫v8.xlsx dist
 把這次修改 commit 到新分支 agent/<主題>，不要動 main，也不要觸發任何 workflow。
 完成後貼出分支名稱、變更檔案清單與 git diff --stat；如果你沒有權限 push，就輸出可以直接套用的 patch（git diff）。
 ```
+
+**⑥ 空檔與孤兒 MP3（需使用者明確授權刪除）**
+```
+我明確授權你在新分支 agent/fix-empty-mp3 刪除 audio/ 內「0 byte 或小於 1 KB 的 MP3」以及「題庫沒有對應項目的孤兒 MP3」，只限這兩類，不得刪除任何有效檔。
+1. 先產出 empty-mp3-list.md：列出所有空檔，依類別（questionsData／TripFacts／RegionFacts 各縣市）分組與計數，並單獨列出孤兒檔。
+2. 再 git rm 這些檔案，貼出 git diff --stat 讓我核對數量（預期空檔 238、孤兒 10）。
+3. 不要 push main，不要觸發 workflow。
+```
+**⑦ 強化 MP3 workflow（需使用者明確授權修改 generate_all_mp3.yml）**
+```
+我明確授權你在新分支 agent/harden-mp3-workflow 修改 .github/workflows/generate_all_mp3.yml（僅此一檔）：
+(a) 轉檔後檢查檔案大小，空檔或小於 1 KB 就刪除並重試，最多 3 次，間隔採指數退避；
+(b) 每則請求之間加入短暫延遲；
+(c) 絕不 commit 空檔；
+(d) 每 20 個檔案批次 commit 與 push，而不是每題一次；
+(e) 結束時若仍有缺檔，讓 job 失敗並列出缺漏清單；
+(f) on: 維持只有 workflow_dispatch，其他行為不變。
+先貼出完整 diff 給我審核，不要 push main，不要觸發 workflow。
+```
+**⑧ 上傳 v9 之後重跑測試**
+```
+我已把 v9 合併到 main。請 pull 最新 main，重跑 node sim_test.js，預期 8/8 通過；若有失敗只回報原因，不要改 app.js。
+```
+

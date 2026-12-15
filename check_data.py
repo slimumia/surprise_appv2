@@ -74,9 +74,12 @@ base = sorted({n for n in list(poi.iloc[:, 0]) + list(fact['主題']) + list(liv
 need = [f'{n}_{p}.mp3' for n in base for p in 'qa']
 if os.path.isdir(audio):
     have = {unicodedata.normalize('NFC', f) for f in os.listdir(audio)}
+    sizes = {unicodedata.normalize('NFC', f): os.path.getsize(os.path.join(audio, f)) for f in os.listdir(audio)}
     miss = [f for f in need if unicodedata.normalize('NFC', f) not in have]
-    print(f'MP3：需要 {len(need)} 個，缺 {len(miss)} 個')
+    empty = [f for f in need if sizes.get(unicodedata.normalize('NFC', f), 1 << 20) < 1024]   # 檔案存在，但是空檔或過小
+    print(f'MP3：需要 {len(need)} 個，缺 {len(miss)} 個，空檔或小於 1 KB {len(empty)} 個')
     warn_group('缺少的 MP3', miss)
+    warn_group('MP3 是空檔或小於 1 KB（等同缺檔，需刪除後重產）', empty)
     known = {unicodedata.normalize('NFC', f) for f in need}
     warn_group('audio/ 內沒有對應題庫項目的 MP3（舊檔或改名後遺留）', sorted(f for f in have if f.endswith('.mp3') and f not in known))
 else:
