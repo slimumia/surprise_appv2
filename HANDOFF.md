@@ -64,26 +64,32 @@
 | MP3 由 GitHub Actions＋`edge-tts` 產生（非 Azure 付費 API） | 免費、免金鑰；但 edge-tts 依賴未公開的 Microsoft 服務（我的判斷：可能失效或被限制，未驗證） |
 | 內建語音只當備援 | iOS 要求使用者手勢才有聲音，行車時不可靠 |
 
-## 6. 未解問題 P0：CarPlay 音訊斷續
-**現象**：經藍牙／CarPlay 從 iPhone Safari 播放，聲音約每秒斷一次，聽不清內容；Spotify 同路徑正常；手機喇叭正常。
-**環境**：iOS 18.7、Safari 分頁（非主畫面）、手機用行動網路、無線連線（使用者稱「藍芽連接 CarPlay」，無線／有線尚未確認）。
-**測試史（真機）**
-1. 導航語音疊加：曾出現 1 次播放被中斷，2 秒後接續成功；其後無導航也斷續
-2. 手機喇叭 B／G／H／D 正常；車機 B、D 斷續，G、H「好像正常（不確定）」，C（內建語音）無聲
-3. v3 診斷（車機）：**C、B、T（連續純音）、P、N1、N2 全部斷續**；內建語音在點擊當下直接呼叫時有聲（兩次「內建語音：開始發聲」）
-4. MP3 實測格式：24000 Hz 單聲道、380 KB；AudioContext 48000 Hz；內建語音 68 個（zh-TW 僅 1 個）
-
-**已被推翻的假設（不要重做）**：網路串流卡頓（整檔在記憶體仍斷）、Service Worker 干擾（已排除 Range）、取樣率／聲道（Web Audio 重取樣仍斷）、MP3 解碼、語音停頓造成靜音閘控（連續純音也斷）、GPS 干擾（有無 GPS 皆斷）、導航語音中斷（多數斷續時無 pause 事件）。
-**瀏覽器端沒有偵測到卡頓**（完整播報只有開頭的正常緩衝事件），推測斷續發生在 iOS 把聲音送到車機之後（推測，未證實）。
-
-**下一步測試（已備好 `audio-test.html`，尚未實測）**：連上車機、音量固定，依序 ①純音(audio) ②純音＋AudioContext ③純音(Web Audio) ⑤內建語音 ④本機音檔；另用 Safari 開 m.youtube.com 聽 1 分鐘；選做 Chrome 再測 ①。
+## 6. CarPlay 音訊斷續（P0）：已找到強烈線索，修正版 v9 待實車驗證
+**現象**：經藍牙／無線 CarPlay 從 iPhone 網頁播放，聲音約每秒斷一次、有時帶雜音；Spotify（原生）同路徑正常；手機喇叭正常。環境：iOS 18.7、Safari 分頁、手機行動網路。
+**audio-test.html 實測（Safari；Chrome 結果相同）**
+| 項目 | 結果 |
+|---|---|
+| ① 純音，`<audio>` 標籤 | **正常** |
+| ② 純音 `<audio>` ＋同時啟動 AudioContext | 斷續＋部分雜音 |
+| ③ 純音，只用 Web Audio | 斷續＋更多雜音 |
+| ④ 手機上的本機音檔，`<audio>` | **正常** |
+| ⑤ 內建語音 | 聲音由**手機喇叭**直接播出，不經 CarPlay |
+| Safari 播 YouTube（在 ②③ 之後測） | 斷續（Chrome 相同） |
+**解讀（推測，尚待驗證）**
+1. Web Audio（AudioContext）在這條路徑會斷續並帶雜音；單純 `<audio>` 正常。
+2. App 的 `unlockMedia()` 一直都會建立 AudioContext，這可以解釋為什麼先前 App 內診斷時，連用 `<audio>` 播 MP3／WAV 也斷續。
+3. 內建語音不經 CarPlay：車上聽不到，備援語音在車上不可用（只能靠 MP3 齊全）。
+4. YouTube 斷續的原因**未確定**：可能是 ②③ 之後殘留的 AudioContext，也可能 YouTube 的播放管線本身就有問題。驗證：完全關閉 Safari 後，**先**播 YouTube。
+5. 尚有矛盾：④ 在 ②③ 之後測、AudioContext 當時可能仍存在，卻正常；可能是 ⑤ 之後 iOS 重置了音訊工作階段（不確定）。
+**v9（模擬通過，待實測）**：`app.js` 移除 AudioContext 的建立與整段診斷碼；`index.html` 移除「音訊診斷」按鈕；`sw.js` CACHE = v9；`audio-test.html` 每次停止都關閉 AudioContext。
+**v9 驗證步驟**：①上傳 v9 並等網站更新；②完全關閉 Safari 與 Chrome，**先**用 Safari 播 YouTube 約 1 分鐘（對照）；③再完全關閉 Safari，開測試網站首頁，按「測試語音播報」（不要按「啟動系統」，也不要先開 audio-test.html 的 ②③），聽完整流程（提示音、題目、倒數、解答）；④貼回「測試紀錄」與聽感。
 | 結果 | 意義 | 下一步 |
 |---|---|---|
-| ① 正常、② 斷續 | AudioContext 是干擾源 | 從 App 移除 `AudioContext` |
-| ①②③ 正常但原 App 斷續 | 我們頁面的其他功能干擾 | 逐項排除（TTS 解鎖、Wake Lock、SW、診斷碼） |
-| ①②③ 與 YouTube(Safari) 都斷續 | Safari 在這支手機＋這台車的路徑有問題 | 原生 App（見 §7）或改用 Android 做專用導覽機測試 |
-| ①②③ 斷續、YouTube(Safari) 正常 | 兩者播放管線不同 | 設計 `<video>` 播放測試 |
-| Chrome 正常、Safari 斷續 | 換瀏覽器可避開 | 改用 Chrome 開啟 |
+| 重開 Safari 後 YouTube 正常，且 v9 正常 | 殘留／建立 AudioContext 是主因，已修正 | 多測幾趟（含行車與 GPS 啟動），再收斂診斷碼 |
+| YouTube 仍斷續，v9 正常 | YouTube 的管線與本專案無關；v9 已修正 | 同上 |
+| v9 仍斷續 | 還有其他因素 | 二分排除：保留 audio-test.html ① 的做法，逐項加入 App 功能（提示音／倒數音元素、靜音語音解鎖、Wake Lock） |
+| v9 正常但 GPS 啟動後斷續 | 與定位或畫面更新有關 | 排查 GPS 回呼與 DOM 更新頻率 |
+**先前測試史（已被推翻或降級的假設，不要重做）**：網路串流卡頓、Service Worker、取樣率／聲道、MP3 解碼、靜音閘控（連續純音在 App 內也斷）、GPS 干擾、導航語音中斷——在「App 內一律先建立 AudioContext」的條件下都測不出差異，現在要重新用 v9 看。
 
 ## 7. 背景運作與原生 App 評估（暫不開發）
 - 網頁在背景（鎖屏、切到導航 App）收不到定位，這是平台限制；目前靠 Wake Lock 讓畫面保持前景
@@ -93,7 +99,7 @@
 - 原型驗證 5 項：①開導航 30～60 分鐘背景定位不中斷 ②與導航語音共存 ③背景能開始播 MP3 ④耗電發熱 ⑤iOS 27 停送問題是否重現
 
 ## 8. 建議優先順序
-1. **P0**：完成 §6 的測試並判讀（在結果前不要改 app.js）
+1. **P0**：實車驗證 v9（§6）；結果回來前，不要再改音訊相關程式
 2. **P1 資料修正**（見 §4 待處理清單 1、2、5；並決定「狀態」欄機制）→ 讓 `check_data.py` 只剩有意識接受的項目
 3. **P1 補音檔**：建立 `audio/` 並產生 560 個 MP3，再跑一次 `check_data.py` 的 MP3 檢查（它也會列出沒有對應題庫項目的「孤兒」MP3）
 4. P2：決定基隆市去留；為新店區補 RegionFacts；其他縣市要不要補點位冷知識與主線
@@ -148,3 +154,4 @@ mapshaper Console 指令；低電力模式對 Wake Lock 的影響；靜音開關
 - 2026-12-10 使用者確認 workflow 的 `on:` 只有 `workflow_dispatch`；為了能用網頁拖曳上傳，把 `.agents/`、`docs/` 攤平為根目錄檔案（`RULES_*.md`、`WORKFLOWS.md`、`PROMPT_region_facts.md`、`ANTIGRAVITY_WEB.md`）。
 - 2026-12-10 依 Agent 的提示詞①回報更正：MP3 實際由 GitHub Actions＋`edge-tts` 產生（先前文件誤寫為 Azure）；新增第二個 workflow `generate_mp3.yml` 待確認。
 - 2026-12-10 使用者確認 `generate_mp3.yml` 是舊的單題原型（只有 workflow_dispatch），將刪除；`check_data.py` 新增「孤兒 MP3」檢查。
+- 2026-12-10 audio-test 實測結果：①④ 正常、②③ 斷續有雜音、⑤ 走手機喇叭；新增 v9（移除 AudioContext 與診斷碼），§6 重寫。

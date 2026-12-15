@@ -25,7 +25,7 @@ const ui = (id, text, state = '') => { const el = $(id); el.textContent = text; 
 
 let db = { pois: [], facts: [], regionFacts: [] };
 let isBroadcasting = false, lastEnd = 0, startedAt = 0;
-let bestVoice = null, voice = null, watchId = null, wakeLock = null, audioCtx = null, started = false;
+let bestVoice = null, voice = null, watchId = null, wakeLock = null, started = false;
 let districts = [], here = null, hereAt = null, lastFixAt = 0, lastBeat = 0; 
 window.speechUtterances = [];
 
@@ -99,10 +99,7 @@ function initVoices() {
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = initVoices;
 
 async function unlockMedia() {
-  try {
-    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-    await audioCtx.resume();
-  } catch {}
+  // 注意：不要在這裡（或任何地方）建立 AudioContext。實測（iOS 18.7＋無線 CarPlay）：Web Audio 會讓聲音斷續並帶雜音，單純 <audio> 則正常。
   try {
     const u = new SpeechSynthesisUtterance(' '); u.volume = 0;
     speechSynthesis.speak(u); setTimeout(initVoices, 100);
@@ -349,72 +346,3 @@ $('btnCopy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(store.get(TLOG_KEY, []).join('\n')); log('已複製全部紀錄'); } catch { log('複製失敗，請改用截圖'); }
 });
 $('btnClearLog').addEventListener('click', () => { store.set(TLOG_KEY, []); $('testLog').textContent = '（已清除）'; });
-
-// 音訊診斷 v3：判斷「語音內容」為什麼在車機上斷續（純音正常、語音斷續）
-let diagBusy = false;
-function encodeWav(chs, rate) {   // chs：Float32Array 陣列（每個聲道一個），輸出 16 bit WAV 的 blob 網址
-  const n = chs[0].length, c = chs.length, bytes = n * c * 2, buf = new ArrayBuffer(44 + bytes), v = new DataView(buf);
-  const w = (o, t) => [...t].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
-  w(0, 'RIFF'); v.setUint32(4, 36 + bytes, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
-  v.setUint16(22, c, true); v.setUint32(24, rate, true); v.setUint32(28, rate * c * 2, true);
-  v.setUint16(32, c * 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, bytes, true);
-  for (let i = 0; i < n; i++) for (let k = 0; k < c; k++) v.setInt16(44 + (i * c + k) * 2, Math.round(Math.max(-1, Math.min(1, chs[k][i])) * 32767), true);
-  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
-}
-function tone(rate, sec, gap) {   // 440Hz 純音；gap=true 時為「響 0.8 秒、完全靜音 0.4 秒」循環
-  const n = rate * sec, d = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const t = i / rate, p = t % 1.2, env = gap ? (p < 0.8 ? Math.min(1, p / 0.01, (0.8 - p) / 0.01) : 0) : 1;
-    d[i] = 0.28 * env * Math.sin(2 * Math.PI * 440 * t);
-  }
-  return d;
-}
-function mp3Info(ab) {   // 讀 MP3 第一個影格標頭，回報取樣率與聲道
-  const b = new Uint8Array(ab); let i = 0;
-  if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) i = 10 + ((b[6] & 127) << 21 | (b[7] & 127) << 14 | (b[8] & 127) << 7 | (b[9] & 127));
-  for (; i < b.length - 4; i++) {
-    if (b[i] !== 0xFF || (b[i + 1] & 0xE0) !== 0xE0) continue;
-    const ver = (b[i + 1] >> 3) & 3, layer = (b[i + 1] >> 1) & 3, sr = (b[i + 2] >> 2) & 3, ch = (b[i + 3] >> 6) & 3;
-    if (ver === 1 || layer !== 1 || sr === 3) continue;
-    return `${({ 3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000] })[ver][sr]}Hz ${ch === 3 ? '單聲道' : '立體聲'}`;
-  }
-  return '無法判讀';
-}
-$('btnDiag').addEventListener('click', async () => {
-  if (diagBusy || isBroadcasting) return;
-  diagBusy = isBroadcasting = true;   // 同步上鎖
-  // 以下兩行必須在點擊當下、任何 await 之前執行，iOS 才會把它們視為使用者手勢
-  const ttsTest = speak('內建語音測試，一二三四五，六七八九十');
-  const unlocked = unlockMedia();
-  try {
-    await unlocked;
-    tlog('診斷 C 內建語音（點擊當下直接念）開始');
-    await Promise.race([ttsTest, sleep(10000)]);
-    if ('speechSynthesis' in window) speechSynthesis.cancel();
-    tlog('診斷 C 結束'); await sleep(1000);
-
-    const t = db.pois[0] || db.facts[0];
-    if (!t) return log('尚無題庫');
-    const ab = await (await fetch(clipUrl(t.name, 'q'))).arrayBuffer();
-    tlog(`診斷：MP3 ${mp3Info(ab)}、${Math.round(ab.byteLength / 1024)}KB；AudioContext ${audioCtx ? audioCtx.sampleRate : '無'}Hz`);
-    const dec = await audioCtx.decodeAudioData(ab.slice(0));
-    const rate = dec.sampleRate, sp = dec.getChannelData(0).slice(0, rate * 12);
-    const withNoise = lvl => {   // 在語音下面墊一層持續的極低底噪（lvl 為 dBFS），讓聲道不會出現完全靜音
-      const amp = Math.sqrt(3) * 10 ** (lvl / 20);
-      return encodeWav([0, 1].map(() => sp.map(x => Math.max(-1, Math.min(1, x + (Math.random() * 2 - 1) * amp)))), rate);
-    };
-    const run = async (label, setup) => {
-      log(`診斷 ${label}`); tlog(`診斷 ${label} 開始`);
-      try { await setup(); } catch (e) { tlog(`診斷 ${label} 失敗：${e.name}`); }
-      await sleep(10000);
-      ttsAudio.pause(); tlog(`診斷 ${label} 結束`); await sleep(1500);
-    };
-    const playUrl = async u => { ttsAudio.src = u; await ttsAudio.play(); };
-    await run('B 原MP3', () => playUrl(URL.createObjectURL(new Blob([ab], { type: 'audio/mpeg' }))));
-    await run('T 連續純音', () => playUrl(encodeWav([tone(44100, 10, false), tone(44100, 10, false)], 44100)));
-    await run('P 純音有靜音間隔', () => playUrl(encodeWav([tone(44100, 10, true), tone(44100, 10, true)], 44100)));
-    await run('N1 語音加底噪-60dB', () => playUrl(withNoise(-60)));
-    await run('N2 語音加底噪-45dB', () => playUrl(withNoise(-45)));
-  } catch (e) { tlog('診斷錯誤：' + e.name); }
-  finally { diagBusy = isBroadcasting = false; freeClips(); log('診斷結束：請回報 C、B、T、P、N1、N2 哪幾段斷續或沒聲音'); }
-});

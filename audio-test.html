@@ -45,6 +45,7 @@ function wavUrl(rate, ch, sec) {   // 440Hz 純音 16 bit WAV
 function stopAll() {
   clearTimeout(timer); a.pause(); a.removeAttribute('src'); a.load();
   try { if (osc) osc.stop(); } catch {} osc = null;
+  if (ctx) { try { ctx.close(); } catch {} ctx = null; }   // 每次停止都關掉 AudioContext，避免殘留影響後面的測試
   if ('speechSynthesis' in window) speechSynthesis.cancel();
 }
 function begin(label, ms = 15000) { stopAll(); log('開始 ' + label); timer = setTimeout(() => { stopAll(); log('結束 ' + label); }, ms); }

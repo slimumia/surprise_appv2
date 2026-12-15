@@ -13,7 +13,8 @@
 - 網頁在背景時收不到定位；iOS 切走畫面後頁面可能被重新載入（實測 5 次）
 - `speechSynthesis.speak()` 必須在點擊當下直接呼叫才有聲音（行車時由 GPS 觸發的內建語音備援可能無聲）
 - 螢幕常亮（Wake Lock）在主畫面 PWA 需 iOS 18.4 以上
-- 不要擅自建立 `AudioContext`、不要讓診斷程式與 `unlockMedia()` 同時啟動內建語音（疑似造成 1～2 分鐘卡住）
+- **不得建立 `AudioContext`／使用 Web Audio**（實測：經 CarPlay 會斷續並帶雜音；單純 `<audio>` 正常）。所有聲音只用 `<audio>` 元素播放 MP3
+- 內建語音（speechSynthesis）由手機喇叭播出、不經 CarPlay，所以不能當作車上的備援
 
 ## 驗證方式
 - 以 Node `vm` 搭配 DOM／Audio／fetch 的 stub 模擬（連點只執行一次、缺 MP3 退回內建語音、看門狗、中斷接續）
