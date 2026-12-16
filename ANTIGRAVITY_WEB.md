@@ -62,14 +62,14 @@ python3 check_data.py /home/antigravity/upload/驚喜製造機題庫v8.xlsx dist
 完成後貼出分支名稱、變更檔案清單與 git diff --stat；如果你沒有權限 push，就輸出可以直接套用的 patch（git diff）。
 ```
 
-**⑥ 空檔與孤兒 MP3（需使用者明確授權刪除）**
+**⑥ 清掉孤兒檔與「改過文字」的舊 MP3（需使用者明確授權刪除；空檔不用刪，強化版 workflow 會自動取代）**
 ```
-我明確授權你在新分支 agent/fix-empty-mp3 刪除 audio/ 內「0 byte 或小於 1 KB 的 MP3」以及「題庫沒有對應項目的孤兒 MP3」，只限這兩類，不得刪除任何有效檔。
-1. 先產出 empty-mp3-list.md：列出所有空檔，依類別（questionsData／TripFacts／RegionFacts 各縣市）分組與計數，並單獨列出孤兒檔。
-2. 再 git rm 這些檔案，貼出 git diff --stat 讓我核對數量（預期空檔 238、孤兒 10）。
-3. 不要 push main，不要觸發 workflow。
+我明確授權你在新分支 agent/clean-stale-mp3 刪除 audio/ 內以下兩類檔案，只限這兩類，不得刪除其他任何檔案：
+(1) 題庫沒有對應項目的孤兒 MP3（預期 10 個：地形地貌、歷史、民俗、物產、自然生態各 _q 與 _a）；
+(2) data-fix-plan.md 項目五那 9 則「答案就是…」改為「答案是…」的項目，各自的 {name}_a.mp3（如存在）。
+先列出將刪除的完整檔名清單與數量給我核對，再 git rm；貼出 git diff --stat。不要 push main，不要觸發 workflow。
 ```
-**⑦ 強化 MP3 workflow（需使用者明確授權修改 generate_all_mp3.yml）**
+**⑦ 強化 MP3 workflow（已完成：Agent 產出 diff，分支 agent/harden-mp3-workflow，待審核合併；以下為當時使用的提示詞）**
 ```
 我明確授權你在新分支 agent/harden-mp3-workflow 修改 .github/workflows/generate_all_mp3.yml（僅此一檔）：
 (a) 轉檔後檢查檔案大小，空檔或小於 1 KB 就刪除並重試，最多 3 次，間隔採指數退避；

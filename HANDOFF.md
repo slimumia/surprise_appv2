@@ -104,7 +104,7 @@
 
 ## 8. 建議優先順序
 1. **P0**：實車驗證 v9（§6）；結果回來前，不要再改音訊相關程式
-2. **P1 MP3 修復**：刪除 238 個空檔與 10 個孤兒檔 → 強化 `generate_all_mp3.yml`（轉檔後驗證大小、重試、不 commit 空檔、批次 commit）→ 使用者手動執行 workflow（Agent 動 `audio/` 與 workflow 都需使用者明確授權）
+2. **P1 MP3 修復**：先改 Sheets → 刪孤兒檔與「改過文字」的舊 `_a.mp3`（`agent/clean-stale-mp3`）→ 審核並合併強化版 workflow（`agent/harden-mp3-workflow`）→ 使用者手動執行 → 重新驗證（空檔不用刪，新 workflow 會自動取代）
 3. **P1 資料修正**：刪除重複的 Excel 第 105～119 列；9 則「答案就是…」改為「答案是…」；新店區草稿審核後匯入。**改了文字的項目，其 MP3 要先刪再重產**
 4. P2：決定基隆市去留
 5. P2：決定「提前量」或加大半徑的方案（§3 有實測數字）
@@ -161,4 +161,6 @@ mapshaper Console 指令；低電力模式對 Wake Lock 的影響；靜音開關
 - 2026-12-10 audio-test 實測結果：①④ 正常、②③ 斷續有雜音、⑤ 走手機喇叭；新增 v9（移除 AudioContext 與診斷碼），§6 重寫。
 - Agent 已建立的分支（未合併）：`agent/data-fix-and-xindian-draft`（`data-fix-plan.md`、`newtaipei-xindian-draft.tsv`）；另有 `analysis-narration.md`、`sim_test.js` 的分支（名稱請在 GitHub 的 Branches 頁確認）。**已驗證：Agent 可以 push `agent/*` 分支、可 `pip install`、可執行 node／python**
 - 2026-12-10 Agent 完成提示詞 A／B／C：發現 238 個空檔（更正先前「MP3 齊全」的誤判）、播報時長實測、`sim_test.js` 成功抓到 repo 尚未更新為 v9；`check_data.py` 新增空檔檢查。
+- **空檔成因（從舊版 workflow 的程式碼推論，未在真實環境重現）**：舊版轉檔失敗時會留下 0 byte 檔，之後另一題成功時執行的 `git add audio/*.mp3` 會把這些殘留空檔一起 commit，而「檔案已存在就略過」又讓它們永遠不會被重產。強化版 diff（分支 `agent/harden-mp3-workflow`，**未合併**）針對這兩點修正；我用假的 edge-tts 與暫時的 git 倉庫模擬了它的邏輯（取代既有空檔、失敗重試、過小檔視為失敗、每 20 個檔批次 commit、遠端沒有任何 <1 KB 的檔案、結束時列出缺漏並以非 0 退出碼結束）。**未涵蓋**：真實的 edge-tts 行為與 Microsoft 是否限流、YAML 縮排、GitHub runner 環境；另外「大小 ≥ 1 KB 但被截斷」的檔案仍偵測不到
+- 2026-12-10 審核強化版 workflow 的 diff 並更新 MP3 修復流程（`WORKFLOWS.md`、提示詞 ⑥ 縮小為只刪孤兒檔與改過文字的舊檔）。
 

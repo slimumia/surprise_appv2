@@ -21,8 +21,9 @@ Antigravity 網頁版不一定有斜線指令，請直接依本檔的步驟執�
 3. 依 §6 的判讀表決定下一步；結果回來前不要再改音訊相關程式。
 4. 任何「修正」只能標示為「模擬通過，待實測」，不可宣稱已解決。
 
-## MP3 修復（空檔與孤兒檔）
-1. 用 `python3 check_data.py <xlsx> districts.geojson audio` 取得「空檔或小於 1 KB」與「孤兒」清單（需使用者上傳 xlsx）。
-2. 在 `agent/*` 分支刪除空檔與孤兒檔（只限使用者授權的範圍），由使用者合併。
-3. 強化 `generate_all_mp3.yml`：轉檔後驗證檔案大小、失敗重試並加間隔、不 commit 空檔、批次 commit；先貼 diff 給使用者審核。
-4. 使用者在 Actions 頁手動執行 workflow；完成後重跑 `check_data.py`，確認缺 0、空檔 0、孤兒 0。
+## MP3 修復（空檔、孤兒檔、改過文字的舊檔）
+強化版 `generate_all_mp3.yml`（分支 `agent/harden-mp3-workflow`）會自動：刪除既有的空檔或小於 1 KB 的檔案並重產、失敗重試（指數退避，最多 3 次）、不 commit 空檔、每 20 個檔案批次 commit、結束時列出缺漏並讓 job 失敗。它**仍然只在「缺檔或過小」時才轉檔**，所以：
+1. 先在 Google Sheets 改好資料（改文字的項目，其 MP3 要先刪掉才會重產）。
+2. 用 `agent/clean-stale-mp3` 分支刪除孤兒檔與「改過文字」的舊 `_a.mp3`（空檔不用刪）；由使用者合併。
+3. 使用者合併強化版 workflow，到 Actions 頁手動執行（Run workflow）。若 job 失敗並列出缺漏，直接再執行一次（可重複執行）；連續失敗就貼 log。
+4. 匯出新的 xlsx 重新上傳，執行 `check_data.py`，確認缺 0、空檔 0、孤兒 0。
