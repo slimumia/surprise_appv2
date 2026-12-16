@@ -28,66 +28,91 @@ jobs:
         run: |
           mkdir -p audio
           python3 - << 'EOF'
-          import requests
           import asyncio
-          import edge_tts
           import os
           import re
           import subprocess
+          import sys
+          import edge_tts
+          import requests
 
           # ★★★★ 請將這裡替換為你的 GAS API 網址 ★★★★
           API_URL = "https://script.google.com/macros/s/AKfycbwdOJ2Cve8l2c5WAq65KyyvnpXarwo9N3oDoLhhAFRiRzAMKWh5Q6-nTTXu1W0MWFPABA/exec"
           VOICE = "zh-TW-YunJheNeural"
           RATE = "-5%"
+          MIN_MP3_BYTES = 1024
+          MAX_RETRIES = 3
+          BATCH_SIZE = 20
+          REQUEST_DELAY_SEC = 1.5
 
           def clean_opts(opt):
               return re.sub(r'^[A-Cabc][.、\s]+', '', str(opt)).strip()
 
-          # 【機制一】即時上傳函式：每完成一題就同步回 GitHub
-          def commit_and_push(item_name):
+          def is_valid_mp3(filepath):
+              return os.path.isfile(filepath) and os.path.getsize(filepath) >= MIN_MP3_BYTES
+
+          # 批次上傳函式：只 stage 檢查通過的非空 MP3，每 20 個檔案 commit 與 push 一次
+          def commit_and_push(filepaths):
+              valid_files = [p for p in filepaths if is_valid_mp3(p)]
+              if not valid_files:
+                  return
               try:
-                  subprocess.run(['git', 'add', 'audio/*.mp3'], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  subprocess.run(['git', 'add', '--', *valid_files], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                   res = subprocess.run(['git', 'diff', '--staged', '--quiet'])
-                  if res.returncode != 0:  # 只有當真的有產生新檔案時才執行上傳
-                      subprocess.run(['git', 'commit', '-m', f'Auto-add: {item_name}'], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  if res.returncode != 0:
+                      subprocess.run(['git', 'commit', '-m', f'Auto-add: batch of {len(valid_files)} audio files'], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                       subprocess.run(['git', 'push'], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                      print(f"☁️ 已將音檔安全備份至 GitHub: {item_name}\n")
+                      print(f"☁️ 已批次備份 {len(valid_files)} 個音檔至 GitHub\n")
               except Exception as e:
-                  print(f"⚠️ GitHub 同步失敗 ({item_name}): {e}\n")
+                  print(f"⚠️ GitHub 批次同步失敗 ({len(valid_files)} 檔): {e}\n")
 
-          # 產出單一音檔函式 (保留斷點續傳與重試機制)
+          # 產出單一音檔函式：檢查 >= 1 KB、刪空檔重試（最多 3 次，指數退避）、請求間短暫延遲
           async def gen_mp3(text, filename):
-              if not text or str(text).strip() in ["", "None", "nan"]: return False
+              if not text or str(text).strip() in ["", "None", "nan"]:
+                  return None
               filepath = os.path.join("audio", filename)
-              
-              if os.path.exists(filepath):
-                  print(f"⏭️ 略過 (已存在): {filename}")
-                  return False
 
-              for attempt in range(3):
+              if is_valid_mp3(filepath):
+                  print(f"⏭️ 略過 (已存在且有效): {filename}")
+                  return None
+              if os.path.exists(filepath):
+                  print(f"🗑️ 移除既有異常小檔 ({os.path.getsize(filepath)} bytes): {filename}")
+                  os.remove(filepath)
+
+              for attempt in range(MAX_RETRIES + 1):
                   try:
                       comm = edge_tts.Communicate(str(text), VOICE, rate=RATE)
                       await comm.save(filepath)
-                      print(f"✅ 產出成功: {filename}")
-                      await asyncio.sleep(1) # 禮貌性延遲，避免被微軟阻擋
-                      return True
+                      size = os.path.getsize(filepath) if os.path.exists(filepath) else 0
+                      if size < MIN_MP3_BYTES:
+                          if os.path.exists(filepath):
+                              os.remove(filepath)
+                          raise ValueError(f"產出檔案過小 ({size} bytes < {MIN_MP3_BYTES} bytes)")
+                      print(f"✅ 產出成功: {filename} ({size} bytes)")
+                      await asyncio.sleep(REQUEST_DELAY_SEC)  # 請求之間短暫延遲，避免被限流
+                      return filepath
                   except Exception as e:
-                      print(f"⚠️ 產出失敗 ({filename}) 第 {attempt+1} 次重試... 錯誤: {e}")
-                      await asyncio.sleep(2)
-              
-              print(f"❌ 放棄產出: {filename}")
-              return False
+                      if os.path.exists(filepath) and os.path.getsize(filepath) < MIN_MP3_BYTES:
+                          os.remove(filepath)
+                      if attempt < MAX_RETRIES:
+                          backoff = 2 ** (attempt + 1)  # 指數退避：2s, 4s, 8s
+                          print(f"⚠️ 產出失敗 ({filename})，{backoff} 秒後進行第 {attempt + 1}/{MAX_RETRIES} 次重試... 錯誤: {e}")
+                          await asyncio.sleep(backoff)
+                      else:
+                          print(f"❌ 重試 {MAX_RETRIES} 次後仍失敗: {filename} ({e})")
+              return None
 
           async def main():
               print("正在從 API 取得最新題庫...\n")
               try:
-                  res = requests.get(API_URL).json()
+                  res = requests.get(API_URL, timeout=30).json()
                   data = res.get("data", {})
               except Exception as e:
-                  print(f"取得 API 失敗: {e}")
-                  return
-              
-              # 1. 處理主線景點 (POIs)
+                  print(f"❌ 取得 API 失敗: {e}")
+                  sys.exit(1)
+
+              tasks = []
+              # 1. 整理主線景點 (POIs)
               for p in data.get("pois", []):
                   name = str(p.get("name", "")).strip()
                   if not name: continue
@@ -95,28 +120,49 @@ jobs:
                   opts_text = "。".join([f"選項{chr(65+i)}，{clean_opts(o)}" for i, o in enumerate(opts)])
                   q_text = f"{p.get('question', '')}。{opts_text}。"
                   a_text = re.sub(r'^答案是\s*[A-Cabc][.、\s]*', '答案是：', str(p.get('answer', '')))
-                  
-                  q_done = await gen_mp3(q_text, f"{name}_q.mp3")
-                  a_done = await gen_mp3(a_text, f"{name}_a.mp3")
-                  if q_done or a_done: commit_and_push(name)
+                  tasks.append((q_text, f"{name}_q.mp3"))
+                  tasks.append((a_text, f"{name}_a.mp3"))
 
-              # 2. 處理點位冷知識 (Facts)
+              # 2. 整理點位冷知識 (Facts)
               for f in data.get("facts", []):
                   name = str(f.get("name", "")).strip()
                   if not name: continue
-                  q_done = await gen_mp3(f.get("question", ""), f"{name}_q.mp3")
-                  a_done = await gen_mp3(f.get("answer", ""), f"{name}_a.mp3")
-                  if q_done or a_done: commit_and_push(name)
+                  tasks.append((f.get("question", ""), f"{name}_q.mp3"))
+                  tasks.append((f.get("answer", ""), f"{name}_a.mp3"))
 
-              # 3. 處理行政區冷知識 (RegionFacts)
+              # 3. 整理行政區冷知識 (RegionFacts)
               for r in data.get("regionFacts", []):
                   name = str(r.get("name", "")).strip()
                   if not name: continue
-                  q_done = await gen_mp3(r.get("question", ""), f"{name}_q.mp3")
-                  a_done = await gen_mp3(r.get("answer", ""), f"{name}_a.mp3")
-                  if q_done or a_done: commit_and_push(name)
+                  tasks.append((r.get("question", ""), f"{name}_q.mp3"))
+                  tasks.append((r.get("answer", ""), f"{name}_a.mp3"))
 
-              print("🎉 所有語音轉檔與同步任務結束！")
+              pending_files = []
+              expected_files = []
+
+              for text, filename in tasks:
+                  if not text or str(text).strip() in ["", "None", "nan"]:
+                      continue
+                  expected_files.append(filename)
+                  created = await gen_mp3(text, filename)
+                  if created:
+                      pending_files.append(created)
+                      if len(pending_files) >= BATCH_SIZE:
+                          commit_and_push(pending_files)
+                          pending_files.clear()
+
+              if pending_files:
+                  commit_and_push(pending_files)
+                  pending_files.clear()
+
+              missing = [fn for fn in expected_files if not is_valid_mp3(os.path.join("audio", fn))]
+              if missing:
+                  print(f"\n❌ 結束檢查發現仍有 {len(missing)} 個缺漏或無效（< {MIN_MP3_BYTES} bytes）音檔：")
+                  for fn in missing:
+                      print(f"  - {fn}")
+                  sys.exit(1)
+
+              print(f"\n🎉 所有語音轉檔與同步任務結束！共驗證 {len(expected_files)} 個音檔全數齊全。")
 
           asyncio.run(main())
           EOF
