@@ -85,3 +85,9 @@ python3 check_data.py /home/antigravity/upload/驚喜製造機題庫v8.xlsx dist
 我已把 v9 合併到 main。請 pull 最新 main，重跑 node sim_test.js，預期 8/8 通過；若有失敗只回報原因，不要改 app.js。
 ```
 
+**⑦b 審核後請 Agent push 強化版 workflow 分支**
+```
+我已審核 agent/harden-mp3-workflow 的 diff 並同意。請把本機分支 agent/harden-mp3-workflow push 到 origin（只推這個分支）。不要 push main，不要觸發 workflow。
+完成後貼出 push 結果。如果 push 被拒絕（例如訊息提到缺少 workflow 權限），請直接貼出完整失敗訊息，並改為把完整的新版 .github/workflows/generate_all_mp3.yml 檔案內容（不是 diff）放在一個程式碼區塊裡，讓我自己貼到 GitHub 網頁編輯器。
+```
+

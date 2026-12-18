@@ -32,6 +32,12 @@ window.speechUtterances = [];
 const ttsAudio = new Audio();
 ttsAudio.preload = 'auto';
 
+const APP_VERSION = 'v10';
+const AUDIO_CACHE = 'surprise-audio-v2';   // 必須與 sw.js 的 AUDIO_CACHE 相同；重新產生 MP3 後兩邊一起 +1
+const MIN_CLIP_BYTES = 1024;               // 小於 1 KB 的音檔視為空檔
+const PREFETCH_KM = 5, PREFETCH_MAX_ITEMS = 6, PREFETCH_EVERY_MS = 60 * 1000;   // 預載範圍、每輪最多項目數、最短間隔
+let clipActive = false, lastPrefetch = 0, prefetching = false, hiddenSkipLogged = false;
+
 /* ---------- LocalStorage ---------- */
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
@@ -49,7 +55,12 @@ function tlog(e) {
 }
 document.addEventListener('visibilitychange', () => {
   tlog('畫面 ' + document.visibilityState);
-  if (started && document.visibilityState === 'visible') lockScreen();   // 切回來時重新申請螢幕常亮
+  if (document.visibilityState === 'visible') {
+    hiddenSkipLogged = false;
+    // 播放中的音檔若因切到背景而被擋住或暫停，回到前景時再要求播放一次（已在播放則無影響）
+    if (clipActive) ttsAudio.play().then(() => tlog('回到前景：確認播放中')).catch(e => tlog('回到前景：恢復播放失敗 ' + e.name));
+    if (started) lockScreen();   // 切回來時重新申請螢幕常亮
+  }
 });
 
 /* ---------- 載入圖資與題庫 ---------- */
@@ -129,13 +140,38 @@ const clips = new Map();   // 網址 -> Promise<blob 網址>
 function getClip(name, part) {
   const u = clipUrl(name, part);
   if (!clips.has(u)) {
-    const p = fetch(u).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }).then(b => URL.createObjectURL(b));
+    const p = fetch(u).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
+      .then(b => { if (b.size < MIN_CLIP_BYTES) { purgeClip(u); throw new Error(`音檔過小 ${b.size} bytes`); } return URL.createObjectURL(b); });
     p.catch(() => clips.delete(u));
     clips.set(u, p);
   }
   return clips.get(u);
 }
 function freeClips() { clips.forEach(p => p.then(u => URL.revokeObjectURL(u)).catch(() => {})); clips.clear(); }
+
+/* ---------- 預載附近項目的 MP3（由 sw.js 存進 AUDIO_CACHE）---------- */
+function purgeClip(u) { try { caches.open(AUDIO_CACHE).then(c => c.delete(u)).catch(() => {}); } catch {} }
+const hasClip = async u => { try { return !!(await caches.match(u, { cacheName: AUDIO_CACHE })); } catch { return false; } };
+const nearList = (list, done, lat, lng) => list.filter(i => !done.has(i.name))
+  .map(i => ({ i, d: haversine(lat, lng, i.lat, i.lng) })).filter(x => x.d <= PREFETCH_KM).sort((a, b) => a.d - b.d).map(x => x.i);
+async function prefetchNearby(lat, lng) {
+  // 沒有 Service Worker 控制時不預載（否則音檔不會被快取，只會白白耗流量）
+  if (prefetching || isBroadcasting || !('caches' in window) || !(navigator.serviceWorker && navigator.serviceWorker.controller)) return;
+  prefetching = true;
+  try {
+    const items = [...nearList(db.pois, played('pois'), lat, lng).slice(0, 3), ...nearList(db.facts, played('facts'), lat, lng).slice(0, 2), ...(here ? regionList(here, 2) : [])];
+    let n = 0;
+    for (const it of items.slice(0, PREFETCH_MAX_ITEMS)) {
+      for (const part of ['q', 'a']) {
+        if (isBroadcasting || document.hidden) return;   // 播報中或在背景就停止，把頻寬讓給播報
+        const u = clipUrl(it.name, part);
+        if (await hasClip(u)) continue;
+        try { const r = await fetch(u); if (r.ok) { await r.blob(); n++; } } catch { /* 預載失敗不影響播報 */ }
+      }
+    }
+    if (n) tlog(`預載 ${n} 個音檔`);
+  } finally { prefetching = false; }
+}
 
 /* ---------- 播放引擎 (MP3 優先) ---------- */
 function playAudio(el, loop = false) { el.loop = loop; el.currentTime = 0; return el.play().catch(()=>{}); }
@@ -160,14 +196,15 @@ async function speak(text) {
 function playMp3OrSpeak(itemName, part, fallbackText) {
   return new Promise(resolve => {
     const tag = `${itemName}_${part}`;
+    clipActive = true;
     let finished = false, fell = false, tries = 0, watchdog = null;
     const clear = () => { clearTimeout(watchdog); ttsAudio.onloadedmetadata = ttsAudio.onloadeddata = ttsAudio.onended = ttsAudio.onerror = ttsAudio.onpause = ttsAudio.onwaiting = ttsAudio.onstalled = ttsAudio.ontimeupdate = null; };
-    const finish = () => { if (finished) return; finished = true; clear(); resolve(); };
+    const finish = () => { if (finished) return; finished = true; clipActive = false; clear(); resolve(); };
     const fallback = async () => {
       if (fell || finished) return; fell = true; clear();
       tlog(`MP3 失敗，改內建語音：${tag}`);
       ui('broadcastStatus', `🗣️ 內建語音：${itemName}`, 'warn');
-      try { await speak(fallbackText); } catch {} finally { finished = true; resolve(); }
+      try { await speak(fallbackText); } catch {} finally { finished = true; clipActive = false; resolve(); }
     };
     watchdog = setTimeout(fallback, 30000);   // 30 秒內沒載入就改用內建語音
     ttsAudio.onloadedmetadata = () => {       // 播放長度 + 20 秒還沒結束就放棄，避免卡死播報鎖
@@ -193,7 +230,7 @@ function playMp3OrSpeak(itemName, part, fallbackText) {
 const clean = s => String(s).replace(/^[A-Cabc][.、\s]+/i, '').trim();
 
 async function broadcast(item, type) {
-  if (isBroadcasting) return;
+  if (isBroadcasting || document.hidden) return;   // 背景無法開始播放，不要開始
   isBroadcasting = true;
   markPlayed(type, item.name);
   tlog(`開始播報 ${type}：${item.name}`);
@@ -246,6 +283,11 @@ function pickRegion(h) {
   const done = played('region'), un = db.regionFacts.filter(f => !done.has(f.name));
   return un.find(f => f.town && norm(f.town) === h.town && norm(f.county) === h.county) || un.find(f => !f.town && f.county && norm(f.county) === h.county) || null;
 }
+function regionList(h, n) {   // 與 pickRegion 相同的優先順序（先鄉鎮、再縣市），回傳前 n 則；預載用，不影響觸發
+  const done = played('region'), un = db.regionFacts.filter(f => !done.has(f.name));
+  return [...un.filter(f => f.town && norm(f.town) === h.town && norm(f.county) === h.county),
+          ...un.filter(f => !f.town && f.county && norm(f.county) === h.county)].slice(0, n);
+}
 const pickGeneric = () => { const done = played('region'); return db.regionFacts.find(f => !f.county && !f.town && !done.has(f.name)) || null; };
 
 function haversine(lat1, lng1, lat2, lng2) {
@@ -282,6 +324,10 @@ function onPosition(pos) {
   $('nextDist').textContent = poiRank.length ? fmtDist(poiRank[0].d) : '主線已全數播完';
 
   if (isBroadcasting) return;
+  if (document.hidden) { if (!hiddenSkipLogged) { hiddenSkipLogged = true; tlog('畫面 hidden：略過觸發'); } return; }
+
+  // 預載附近項目的 MP3（每 60 秒最多一次，不阻塞觸發）
+  if (now - lastPrefetch > PREFETCH_EVERY_MS) { lastPrefetch = now; prefetchNearby(lat, lng); }
 
   // 優先級 1：主線景點
   const poiHit = poiRank.find(x => x.d <= (x.i.radius || 1.0));
@@ -302,7 +348,7 @@ function onPosition(pos) {
 /* ---------- 按鈕 ---------- */
 $('btnStart').addEventListener('click', async () => {
   if (started) return; started = true; startedAt = Date.now();
-  tlog(`啟動 ${(navigator.userAgent.match(/OS [\d_]+/) || [''])[0]} 主畫面模式=${navigator.standalone === true}`);
+  tlog(`啟動 ${(navigator.userAgent.match(/OS [\d_]+/) || [''])[0]} 主畫面模式=${navigator.standalone === true} 版本=${APP_VERSION}`);
   $('btnStart').disabled = true; $('btnStart').textContent = '系統運行中';
   await Promise.all([unlockMedia(), lockScreen()]);
   if (!db.pois.length) await loadDB();

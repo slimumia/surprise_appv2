@@ -17,7 +17,7 @@
 ## 黃金規則
 1. 先讀 HANDOFF.md 的「未解問題」與「已被推翻的假設」，不要重做已排除的實驗。
 2. 音訊／CarPlay 相關修正，在真機測過之前不得宣稱「已解決」，只能說「模擬通過，待實測」。
-3. 改動 `app.js`／`index.html`／`style.css` 後：`node --check app.js`、重跑模擬測試、把 `sw.js` 的 `CACHE` 版號 +1。
+3. 改動 `app.js`／`index.html`／`style.css` 後：`node --check app.js`、重跑模擬測試、把 `sw.js` 的 `CACHE` 版號 +1（重新產生 MP3 後，`app.js` 與 `sw.js` 的 `AUDIO_CACHE` 也要 +1）。
 4. 題庫或邊界檔異動後必跑：`python check_data.py 驚喜製造機題庫.xlsx districts.geojson audio`。
 5. 不得把金鑰寫進任何檔案（`AZURE_KEY` 等只放 GAS 指令碼屬性）。
 6. 使用者介面與文件一律繁體中文（台灣用語）。
@@ -26,6 +26,7 @@
 
 ## 常用指令
 - 語法檢查：`node --check app.js && node --check sw.js`
+- 模擬測試：`node sim_test_v10.js`（24 項；改了 app.js 或 sw.js 後必跑）
 - 資料檢查：`python check_data.py 驚喜製造機題庫.xlsx districts.geojson audio`（需 `pip install pandas openpyxl`）
 - 本機預覽：任一靜態伺服器（如 `python -m http.server 8080`）；定位／螢幕常亮／SW 需 HTTPS 或 localhost
 
